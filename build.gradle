@@ -12,6 +12,7 @@ plugins {
     // Stonecutter 0.9.x requires Gradle 9, which ForgeGradle 6 does not support.
     id 'net.neoforged.moddev.legacyforge' version '2.0.148' apply false
     id 'net.neoforged.moddev' version '2.0.148' apply false
+    id 'com.gradleup.shadow' version '9.3.0' apply false
 }
 
 abstract class AssimpLoaderBuildLock implements org.gradle.api.services.BuildService<org.gradle.api.services.BuildServiceParameters.None> {}
@@ -512,6 +513,55 @@ if (isForge) {
     }
 }
 
+// Import parsers are private implementation details. Relocate their dependencies so a
+// modpack's older Commons IO/Compress or YAML libraries cannot change importer behavior.
+configurations {
+    unityImportLibraries { canBeConsumed = false; canBeResolved = true }
+}
+dependencies {
+    unityImportLibraries 'org.apache.commons:commons-compress:1.28.0'
+    unityImportLibraries 'org.snakeyaml:snakeyaml-engine:2.9'
+}
+def unityImportLibrariesJar = tasks.register('unityImportLibrariesJar', com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar) {
+    group = 'build'
+    description = 'Builds isolated, relocated libraries for Unity asset import.'
+    configurations = [project.configurations.unityImportLibraries]
+    archiveFileName = 'rigworks-unity-import-libs.jar'
+    destinationDirectory = layout.buildDirectory.dir('import-libraries')
+    relocate 'org.apache.commons', 'cn.minerealms.rigworks.internal.apache.commons'
+    relocate 'org.snakeyaml', 'cn.minerealms.rigworks.internal.snakeyaml'
+    exclude 'module-info.class', 'META-INF/versions/**/module-info.class', 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA'
+    mergeServiceFiles()
+    append 'META-INF/LICENSE.txt'
+    append 'META-INF/NOTICE.txt'
+    manifest { attributes 'FMLModType': 'LIBRARY', 'Automatic-Module-Name': 'cn.minerealms.rigworks.importlibs', 'Multi-Release': 'true' }
+}
+dependencies {
+    compileOnly files(unityImportLibrariesJar)
+    testImplementation files(unityImportLibrariesJar)
+    additionalRuntimeClasspath files(unityImportLibrariesJar)
+    jarJar files(unityImportLibrariesJar)
+}
+
+tasks.register('unityInspect', JavaExec) {
+    group = 'rigworks'
+    description = 'Inspects a Unity source package offline and optionally reconstructs its asset tree.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath + files(unityImportLibrariesJar)
+    mainClass = 'cn.minerealms.rigworks.unity.importing.UnityImportCli'
+    maxHeapSize = '512m'
+    doFirst {
+        def source = project.findProperty('unityPackage')
+        def report = project.findProperty('unityReport')
+        if (source == null || report == null)
+            throw new GradleException('unityInspect requires -PunityPackage=<file> and -PunityReport=<new JSON file>')
+        args '--package', rootProject.file(source).absolutePath, '--report', rootProject.file(report).absolutePath
+        ['unityExtract': '--extract', 'unityStaging': '--staging', 'unityCandidate': '--candidate', 'unityYamlNodes': '--yaml-nodes'].each { property, flag ->
+            if (project.hasProperty(property)) args flag, project.property(property).toString()
+        }
+    }
+}
+
 // Process the non-main source sets with the same Stonecutter target rules as production sources.
 stonecutter.tasks.configureSource(sourceSets.integration)
 stonecutter.tasks.configureSource(sourceSets.test)
@@ -593,7 +643,9 @@ def generateBundleMetadata = tasks.register('generateBundledJarMetadata') {
     group = 'build'
     description = 'Generates Jar-in-Jar metadata for the selected AssimpLoader release.'
     if (prepareAssimpLoaderRelease != null) dependsOn prepareAssimpLoaderRelease
+    dependsOn productionJarTask
     inputs.file { selectedBundleJar() }
+    inputs.file(productionJarTask.flatMap { it.archiveFile })
     inputs.property('minecraft', minecraft_version)
     inputs.property('loader', mod_loader)
     outputs.file(bundleMetadataFile)
@@ -614,7 +666,14 @@ def generateBundleMetadata = tasks.register('generateBundledJarMetadata') {
             throw new GradleException("AssimpLoader release ${actualVersion}/${engineLoader} does not match node properties ${engineVersion}/${mod_loader}")
         if (readJarText(selected, 'META-INF/jarjar/metadata.json').trim().isEmpty())
             throw new GradleException("AssimpLoader Jar-in-Jar metadata is empty: ${selected}")
-        def payload = [jars: [[
+        def inheritedJars = []
+        def productionZip = new java.util.zip.ZipFile(productionJarTask.get().archiveFile.get().asFile)
+        try {
+            def existingMetadata = productionZip.getEntry('META-INF/jarjar/metadata.json')
+            if (existingMetadata != null)
+                inheritedJars.addAll(new groovy.json.JsonSlurper().parseText(productionZip.getInputStream(existingMetadata).getText('UTF-8')).jars)
+        } finally { productionZip.close() }
+        def payload = [jars: inheritedJars + [[
                 identifier: [group: 'cn.minerealms', artifact: 'assimploader'],
                 version: [range: "[${actualVersion},)", artifactVersion: actualVersion],
                 path: "META-INF/jarjar/${selected.name}",
@@ -635,7 +694,7 @@ def bundledRigWorksJar = tasks.register('bundledJar', Jar) {
     archiveVersion = project.version
     archiveClassifier = "${mod_loader}-with-assimploader"
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    from({ zipTree(productionJarTask.get().archiveFile.get().asFile) })
+    from({ zipTree(productionJarTask.get().archiveFile.get().asFile) }) { exclude 'META-INF/jarjar/metadata.json' }
     from({ selectedBundleJar() }) { into 'META-INF/jarjar' }
     from({ bundleMetadataFile.get().asFile }) { into 'META-INF/jarjar'; rename { 'metadata.json' } }
     doFirst {
@@ -672,6 +731,14 @@ def verifyBundledJar = tasks.register('verifyBundledJar') {
             def metadataEntry = outZip.getEntry('META-INF/jarjar/metadata.json')
             if (metadataEntry == null) throw new GradleException('Bundled Jar-in-Jar metadata is missing')
             def metadata = new groovy.json.JsonSlurper().parseText(outZip.getInputStream(metadataEntry).getText('UTF-8'))
+            def originalMetadata = production.getEntry('META-INF/jarjar/metadata.json')
+            if (originalMetadata != null) {
+                def originalJars = new groovy.json.JsonSlurper().parseText(production.getInputStream(originalMetadata).getText('UTF-8')).jars
+                originalJars.each { library ->
+                    if (!metadata.jars.contains(library) || outZip.getEntry(library.path) == null)
+                        throw new GradleException("Bundled JAR lost RigWorks library ${library.path}")
+                }
+            }
             def record = metadata.jars.find { it.path == nestedPath }
             if (record == null || record.identifier.group != 'cn.minerealms' || record.identifier.artifact != 'assimploader')
                 throw new GradleException('Bundled Jar-in-Jar metadata does not point to AssimpLoader')

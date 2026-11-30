@@ -25,6 +25,7 @@ public final class RigWorksClientSetup {
     public static final WorkbenchPageRegistry.Key CHARACTERS = new WorkbenchPageRegistry.Key(RigWorks.MODID, "characters");
     public static final WorkbenchPageRegistry.Key RIG_EDITOR = new WorkbenchPageRegistry.Key(RigWorks.MODID, "rig-editor");
     public static final WorkbenchPageRegistry.Key EQUIPMENT = new WorkbenchPageRegistry.Key(RigWorks.MODID, "equipment");
+    public static final WorkbenchPageRegistry.Key UNITY_IMPORT = new WorkbenchPageRegistry.Key(RigWorks.MODID, "unity-import");
     private static final AtomicBoolean YSM_IMPORT_BUSY = new AtomicBoolean();
     private static final AtomicBoolean MMD_IMPORT_BUSY = new AtomicBoolean();
     private RigWorksClientSetup() {}
@@ -33,6 +34,7 @@ public final class RigWorksClientSetup {
         event.enqueueWork(() -> {
             LookDevNavigation.registerModule(new WorkbenchPageRegistry.Module(RigWorks.MODID, "RigWorks", 100));
             LookDevNavigation.registerPage(new WorkbenchPageRegistry.Page<>(CHARACTERS, "Characters", 0, () -> new CharacterSelectionScreen(null)));
+            LookDevNavigation.registerPage(new WorkbenchPageRegistry.Page<>(UNITY_IMPORT, "Unity import", 10, UnityImportScreen::new));
             LookDevNavigation.registerAlias(LookDevNavigation.Page.PLAYER, CHARACTERS);
             ClientDiagnostics.register(RigWorks.MODID, LocalPlayerCharacter::currentPhysics, () -> {
                 var physics = LocalPlayerCharacter.currentPhysics();

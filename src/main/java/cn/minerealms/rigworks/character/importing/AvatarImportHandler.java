@@ -3,6 +3,7 @@ package cn.minerealms.rigworks.character.importing;
 import cn.minerealms.assimploader.model.AssimpScene;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.List;
 
 /**
@@ -29,5 +30,18 @@ public interface AvatarImportHandler {
 
     default void apply(AvatarImportContext source, AssimpScene scene) throws IOException {
         apply(source.name(), source.bytes(), scene);
+    }
+
+    /** Archive handlers override this to stream directly from disk instead of allocating source bytes. */
+    default PreparedAvatarImport prepare(Path file, AvatarImportControl control) throws IOException {
+        control.checkCancelled();
+        AvatarImportContext source = AvatarImportContext.from(file, AvatarImportRegistry.readSource(file, control));
+        control.update(AvatarImportControl.Stage.PREPARING, 0, 0, "Preparing " + source.name());
+        AssimpScene scene = load(source);
+        if (scene == null) throw new IOException("Import produced no scene: " + source.name());
+        return new PreparedAvatarImport() {
+            @Override public AssimpScene scene() { return scene; }
+            @Override public void apply() throws IOException { AvatarImportHandler.this.apply(source, scene); }
+        };
     }
 }

@@ -97,6 +97,8 @@ public final class RigWorksConfig {
         public final ForgeConfigSpec.IntValue physicsSampleTicks, physicsRadius;
         public final ForgeConfigSpec.BooleanValue remotePlayers, firstPerson, equipmentLayers, uploadConfigurations;
         public final ForgeConfigSpec.IntValue remotePlayerLimit, remoteDistance;
+        public final ForgeConfigSpec.IntValue unityCompressedMiB, unityExpandedMiB, unityMemberMiB, unityEntries, unityMetadataKiB;
+        public final ForgeConfigSpec.IntValue unityYamlFileMiB, unityYamlTotalMiB, unityYamlNodes;
 
         private ClientConfig(ForgeConfigSpec.Builder builder) {
             builder.comment("Local third-person character display; server movement and hitboxes stay authoritative")
@@ -128,6 +130,29 @@ public final class RigWorksConfig {
             equipmentLayers = builder.comment("Draw vanilla equipment and cosmetic layers attached to the custom pose")
                     .define("equipmentLayers", true);
             builder.pop();
+            builder.comment("Import-time Unity package inspection limits; a job snapshots these before reading")
+                    .push("unityImport");
+            unityCompressedMiB = builder.defineInRange("maxCompressedMiB", 2048, 1, 1_048_576);
+            unityExpandedMiB = builder.defineInRange("maxExpandedMiB", 8192, 1, 1_048_576);
+            unityMemberMiB = builder.defineInRange("maxMemberMiB", 1024, 1, 1_048_576);
+            unityEntries = builder.defineInRange("maxEntries", 100_000, 1, 1_000_000);
+            unityMetadataKiB = builder.defineInRange("maxMetadataKiB", 2048, 1, 16_384);
+            unityYamlFileMiB = builder.defineInRange("maxYamlFileMiB", 16, 1, 64);
+            unityYamlTotalMiB = builder.defineInRange("maxYamlTotalMiB", 64, 1, 1024);
+            unityYamlNodes = builder.defineInRange("maxYamlNodes", 2_000_000, 1, 8_000_000);
+            builder.pop();
+        }
+
+        public cn.minerealms.rigworks.unity.importing.UnityImportOptions unityImportOptions() {
+            var defaults = cn.minerealms.rigworks.unity.graph.UnityAssetGraph.Limits.defaults();
+            return new cn.minerealms.rigworks.unity.importing.UnityImportOptions(
+                    new cn.minerealms.rigworks.unity.archive.UnityPackageReader.Limits(
+                            unityCompressedMiB.get() * 1_048_576L, unityExpandedMiB.get() * 1_048_576L,
+                            unityMemberMiB.get() * 1_048_576L, unityEntries.get(), unityMetadataKiB.get() * 1024),
+                    new cn.minerealms.rigworks.unity.graph.UnityAssetGraph.Limits(
+                            unityYamlFileMiB.get() * 1_048_576, unityYamlTotalMiB.get() * 1_048_576L,
+                            defaults.maxDocuments(), defaults.maxDepth(), unityYamlNodes.get(),
+                            defaults.maxReferences(), defaults.maxDiagnostics()));
         }
     }
 }

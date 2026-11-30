@@ -6,12 +6,14 @@ import cn.minerealms.assimploader.model.AssimpScene;
 import net.minecraft.client.Minecraft;
 
 import java.io.IOException;
+import java.io.EOFException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -98,6 +100,10 @@ public final class AvatarImportRegistry {
      * client thread after the chosen file has been loaded and applied.
      */
     public CompletableFuture<Void> importFromDisk(String... handlerIds) {
+        return importFromDisk(new AvatarImportControl(), handlerIds);
+    }
+
+    public CompletableFuture<Void> importFromDisk(AvatarImportControl control, String... handlerIds) {
         Set<String> ids = handlerIds == null || handlerIds.length == 0 ? null : new java.util.HashSet<>(java.util.Arrays.asList(handlerIds));
         List<String> patterns = new ArrayList<>();
         for (AvatarImportHandler handler : handlers()) {
@@ -109,51 +115,105 @@ public final class AvatarImportRegistry {
         }
         if (patterns.isEmpty())
             return CompletableFuture.failedFuture(new IOException("No matching avatar import handlers"));
+        return startImport(control, () -> NativeFileDialogs.openFile("Import avatar", null, patterns, "Avatar model files"));
+    }
+
+    /** Uses the same serialized preparation/publication owner as the picker-based flow. */
+    public CompletableFuture<Void> importFromPath(Path file, AvatarImportControl control) {
+        if (file == null || handlerFor(file.getFileName().toString()) == null)
+            return CompletableFuture.failedFuture(new IOException("No avatar import handler for: " + file));
+        return startImport(control, () -> Optional.of(file));
+    }
+
+    public PreparedAvatarImport prepare(Path file, AvatarImportControl control) throws IOException {
+        String name = file.getFileName().toString();
+        AvatarImportHandler handler = handlerFor(name);
+        if (handler == null) throw unsupported(name);
+        return handler.prepare(file, control);
+    }
+
+    @FunctionalInterface private interface SourcePicker { Optional<Path> choose() throws IOException; }
+
+    private CompletableFuture<Void> startImport(AvatarImportControl control, SourcePicker picker) {
+        java.util.Objects.requireNonNull(control, "Import control");
         if (!importing.compareAndSet(false, true))
             return CompletableFuture.failedFuture(new IOException("An avatar import is already running"));
         var result = new CompletableFuture<Void>();
-        result.whenComplete((ignored, error) -> importing.set(false));
-        CompletableFuture.runAsync(() -> {
+        var released = result.whenComplete((ignored, error) -> importing.set(false));
+        IMPORT_WORKER.execute(() -> {
             Path selectedFile = null;
+            PreparedAvatarImport prepared = null;
             try {
-                var chosen = NativeFileDialogs.openFile("Import avatar", null, patterns, "Avatar model files");
+                control.checkCancelled();
+                var chosen = picker.choose();
+                control.checkCancelled();
                 if (chosen.isEmpty()) {
+                    control.complete("No file selected");
                     result.complete(null);
                     return;
                 }
                 Path file = chosen.get();
                 selectedFile = file;
-                byte[] bytes = readSource(file);
                 String name = file.getFileName().toString();
-                AvatarImportContext source = AvatarImportContext.from(file, bytes);
-                AssimpScene scene = load(source);
-                if (scene == null) throw new IOException("Import produced no scene: " + name);
+                prepared = prepare(file, control);
+                control.checkCancelled();
+                PreparedAvatarImport ready = prepared;
                 Minecraft.getInstance().execute(() -> {
-                    try {
-                        handlerFor(name).apply(source, scene);
-                        result.complete(null);
+                    Throwable failure = null;
+                    try (ready) {
+                        control.beginApply();
+                        ready.apply();
                     } catch (Throwable error) {
-                        AssimpLoader.LOGGER.warn("Avatar import apply failed file={} handler={} bytes={}; current profile retained",
-                                file, handlerFor(name).id(), bytes.length, error);
-                        result.completeExceptionally(error);
+                        failure = error;
+                    }
+                    if (failure == null) {
+                        control.complete("Avatar import complete");
+                        result.complete(null);
+                    } else {
+                        control.fail(failure);
+                        AssimpLoader.LOGGER.warn("Avatar import apply failed file={} handler={}; current profile retained",
+                                file, handlerFor(name).id(), failure);
+                        result.completeExceptionally(failure);
                     }
                 });
+                prepared = null;
             } catch (Throwable error) {
+                if (prepared != null) try { prepared.close(); }
+                catch (IOException cleanup) { error.addSuppressed(cleanup); }
+                control.fail(error);
                 AssimpLoader.LOGGER.warn("Avatar import worker failed selectedFile={} stage=read-or-load",
                         selectedFile, error);
                 result.completeExceptionally(error);
             }
-        }, IMPORT_WORKER);
-        return result;
+        });
+        // Cancelling a caller's future must not release the serialized import owner while
+        // native preparation or cleanup is still running. Cancellation uses the control.
+        return released.copy();
     }
 
     static byte[] readSource(Path file) throws IOException {
-        if (!Files.isRegularFile(file) || Files.size(file) > MAX_IMPORT_BYTES)
-            throw new IOException("Avatar source must be a file smaller than 256 MiB");
+        return readSource(file, new AvatarImportControl());
+    }
+
+    static byte[] readSource(Path file, AvatarImportControl control) throws IOException {
+        control.checkCancelled();
+        if (!Files.isRegularFile(file)) throw new IOException("Avatar source must be a regular file");
+        long size = Files.size(file);
+        if (size < 1 || size > MAX_IMPORT_BYTES)
+            throw new IOException("Avatar source must be between 1 byte and 256 MiB");
+        String detail = "Reading " + file.getFileName();
+        control.update(AvatarImportControl.Stage.READING, 0, size, detail);
         try (var input = Files.newInputStream(file)) {
-            byte[] bytes = input.readNBytes(MAX_IMPORT_BYTES + 1);
-            if (bytes.length == 0 || bytes.length > MAX_IMPORT_BYTES)
-                throw new IOException("Avatar source must be between 1 byte and 256 MiB");
+            byte[] bytes = new byte[(int) size];
+            for (int offset = 0; offset < bytes.length;) {
+                control.checkCancelled();
+                int count = input.read(bytes, offset, Math.min(65536, bytes.length - offset));
+                if (count < 0) throw new EOFException("Avatar source changed while being read");
+                offset += count;
+                control.update(AvatarImportControl.Stage.READING, offset, size, detail);
+            }
+            control.checkCancelled();
+            if (input.read() != -1) throw new IOException("Avatar source changed while being read");
             return bytes;
         }
     }
