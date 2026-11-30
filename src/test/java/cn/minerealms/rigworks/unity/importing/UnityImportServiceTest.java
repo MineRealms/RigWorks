@@ -10,7 +10,6 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
 import org.apache.logging.log4j.core.Logger;
 import org.apache.logging.log4j.core.appender.AbstractAppender;
-import org.apache.logging.log4j.core.config.Property;
 import org.apache.logging.log4j.core.layout.PatternLayout;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -104,7 +103,7 @@ class UnityImportServiceTest {
     @Test void failedInspectionLogsItsSelectedSourceAndOperationStage() throws Exception {
         Path source = Files.writeString(temporary.resolve("broken-avatar.unitypackage"), "not a gzip archive");
         var events = new CopyOnWriteArrayList<LogEvent>();
-        var appender = new AbstractAppender("unity-import-source-test", null, PatternLayout.createDefaultLayout(), true, Property.EMPTY_ARRAY) {
+        var appender = new AbstractAppender("unity-import-source-test", null, PatternLayout.createDefaultLayout(), true) {
             @Override public void append(LogEvent event) { events.add(event.toImmutable()); }
         };
         var logger = (Logger) LogManager.getLogger("rigworks.unity");
