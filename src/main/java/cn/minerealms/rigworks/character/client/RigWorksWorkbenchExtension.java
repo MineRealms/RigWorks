@@ -214,7 +214,8 @@ public final class RigWorksWorkbenchExtension implements WorkbenchExtensions.Ext
     /** @param orientation the face direction of the scene's own axes, which depends on how the source was exported */
     public static CharacterVisualConfig discover(AssimpScene scene,String modelId,String hash,CharacterProfile.ModelOrientation orientation){
         var metadata=SceneMetadata.inspect(scene);var nodes=metadata.nodes().stream().map(SceneMetadata.NodeInfo::name).distinct().toList();
-        var clips=metadata.clips().stream().map(SceneMetadata.ClipInfo::name).toList();
+        // Expression-only clips (for example a face named Sleep) cannot supply a player body pose.
+        var clips=metadata.clips().stream().filter(clip->clip.channels()>0).map(SceneMetadata.ClipInfo::name).toList();
         var bones=new LinkedHashMap<String,CharacterProfile.HumanoidBone>();
         for(String name:ROLES){String node=suggest(nodes,name);if(node!=null)bones.put(name,new CharacterProfile.HumanoidBone(node,CharacterProfile.Rotation.IDENTITY));}
         var actions=new LinkedHashMap<String,String>();for(String name:ACTIONS){String clip=suggest(clips,name);if(clip!=null)actions.put(name,clip);}
