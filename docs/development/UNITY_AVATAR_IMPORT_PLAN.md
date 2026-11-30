@@ -1,6 +1,11 @@
 # Unity Avatar Import Plan
 
-Status: design proposal, 2026-11-30. No UnityPackage importer has been implemented.
+Status: implementation in progress, 2026-12-01. P0 inspection is implemented on
+both supported game nodes. The optional P1 geometry worker has compiled and run
+in the open Unity project; full calibrated avatar installation is still pending.
+
+Usage: [Unity import guide](../guides/UNITY_IMPORT.md). Evidence:
+[2026-12-01 validation](UNITY_IMPORT_VALIDATION_2026-12-01.md).
 
 ## Decision
 
@@ -25,8 +30,8 @@ reusable scene, material, animation and solver improvements.
 
 | Existing part | Reuse or required change |
 | --- | --- |
-| `character/importing/AvatarImportRegistry.java` | Add an archive import job rather than passing the entire package through `byte[]`; the current reader has a 256 MiB limit and materializes the complete input. |
-| `character/importing/AvatarImportHandler.java` | Preserve existing YSM/MMD handlers; provide a path-based preparation contract, progress and cancellation for archive handlers. |
+| `character/importing/AvatarImportRegistry.java` | Implemented path-based preparation, a serial import owner, progress, cancellation and resource cleanup. Unity inspection has a separate service because it does not produce a playable scene. |
+| `character/importing/AvatarImportHandler.java` | Existing YSM/MMD byte-array handlers remain compatible; streaming handlers can override path preparation. The legacy byte reader remains bounded at 256 MiB. |
 | `character/client/MmdAvatarInstaller.java` | Reuse the prepare/validate/publish/rollback pattern. Give each prepared import its own result instead of copying its singleton `pending` field. |
 | `character/core/CharacterProfile.java` | Emit humanoid roles, neutral/reference calibration, paired model/head orientation, action mapping and timing. |
 | Workbench asset/package storage | Publish normal assets and sidecars, then export the existing `.rig.zip` format. Import metadata is provenance, not a new playback mode. |
@@ -43,9 +48,9 @@ usually `pathname`, `asset`, `asset.meta` and optional previews. It is distinct
 from VPM/UPM packages and from a built Unity AssetBundle. See the
 [avatar-tools format reference](https://andrewaltimit.github.io/avatar/reference/unitypackage.html).
 
-Use a maintained streaming TAR/GZIP library such as Apache Commons Compress;
-select its version against the project's Java/dependency constraints during
-implementation. Stage members by archive key because `pathname` may arrive
+The implementation uses Apache Commons Compress 1.28.0 and SnakeYAML Engine 2.9,
+relocated into a private nested library to avoid Minecraft/mod dependency ABI
+conflicts. Stage members by archive key because `pathname` may arrive
 after the asset. Store paths, hashes and metadata in the index, not texture/FBX
 payloads in heap memory.
 
@@ -163,6 +168,28 @@ No new native dependency is needed for TAR/YAML inspection.
 | P4 | Workbench preview, per-model overrides, transactional installation and `.rig.zip` round trip | Reload the converted package without Unity or source package; error/cancel/reimport retains the last working avatar. |
 | P5 | Actual Minecraft validation and performance budget | Supported Forge/NeoForge clients, current AssimpLoader, Oculus, real player actions, equipment and first person; warm texture wait and Rosetta evidence. |
 
+### Current Progress
+
+- P0: implemented. The LookDev page provides candidate selection, diagnostics,
+  asset lists, report export and cancellation. The CLI also performs explicit
+  extraction. Synthetic malformed-input and import-lifecycle tests pass on
+  Forge 1.20.1 and NeoForge 1.21.1. The UI has compiled but has not been checked
+  visually in Minecraft.
+- P1: worker prototype tested with controlled meshes and VoidLily. Geometry,
+  bind poses, compacted skin slots, stable names, supported materials and Morph
+  defaults export through pinned UnityGLTF 2.25.1. The report preserves source
+  shader and Humanoid metadata. Java-only effective Prefab conversion is not
+  implemented.
+- P2: Humanoid mapping and Morph metadata are present. Neutral/reference axis
+  calibration, solved source-clip conversion and player-action policy remain
+  separate gates; exported local quaternions are not calibration results.
+- P3: not implemented. Controllers, expression behavior, PhysBones and unknown
+  source components receive explicit diagnostics.
+- P4: normal GLB Workbench import can inspect the geometry. Automatic profile
+  generation, Unity-source import handoff and calibrated `.rig.zip` round trips
+  remain pending.
+- P5: not performed. Offline scene loading does not establish gameplay support.
+
 Start P1/P2 with VoidLily and a small controlled Generic/Humanoid fixture.
 Add fixtures with a nested Prefab, accessory skeleton, nonzero Morph default,
 missing dependency and PhysBone chain before claiming general VRChat support.
@@ -193,7 +220,9 @@ assets, not these simplified preview copies, as the conversion source.
 - [AssetStudio](https://github.com/Perfare/AssetStudio): useful reference for mesh/animation extraction from serialized assets and AssetBundles; MIT, with the original repository archived since 2023-01-21. It is not the primary reader for a source `.unitypackage`.
 - The referenced avatar-tools reader buffers its full archive. Reuse its format findings, not that memory strategy.
 
-Runtime validation of converted Unity assets remains unperformed because this
-document is a plan. The shader preview was inspected live and the Editor console
-remained at zero errors with 17 pre-existing warnings. No Minecraft client was
-launched for this analysis.
+The original shader preview was inspected live with zero errors and 17 existing
+warnings at that time. Worker development subsequently encountered and fixed
+C# compile errors; source lilToon import errors also appeared during dependency
+refresh. The final geometry export ran with compilation healthy. See the dated
+validation record for exact scope, counts and remaining gaps. No Minecraft
+client has been launched for this Unity conversion work.

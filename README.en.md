@@ -38,6 +38,12 @@ Available for Forge 1.20.1 and NeoForge 1.21.1. Import FBX / GLB files with cust
 - Export a standard `.rig.zip` containing the model, textures, profile, Rig, physics and equipment data, without the original PMD/PMX/VMD files.
 - Import-only C++ libraries are packaged for Windows/Linux/macOS x64 and ARM64. SDEF/QDEF use linear-skinning approximations; MMD shaders, soft bodies, some Morphs/constraints, and camera/light tracks are not converted equivalently. See the [MMD import guide](docs/guides/MMD_IMPORT.md).
 
+### Unity Asset Tools (Experimental)
+
+- **RigWorks > Unity import** inspects `.unitypackage` resources, avatar candidates and dependencies, with reports, streaming extraction, limits and cancellation.
+- An optional Unity Editor worker exports an already imported avatar as GLB with skeleton/Humanoid mapping metadata and material/Morph inventory for further Workbench authoring.
+- This is not complete VRChat avatar import. Axis calibration, animation, controller, expression and PhysBone conversion still require further work. See the [Unity import guide](docs/guides/UNITY_IMPORT.md).
+
 ### Vanilla actions
 
 - Reads real player state and retargets walking, running, crouching, jumping, swimming, crawling, climbing, gliding, riding, sleeping and death
@@ -109,6 +115,7 @@ The [Default Model Pack](docs/model-packs/README.md) includes HD and pixel chara
 | Animation | [Beginner guide](docs/guides/ANIMATION_BEGINNER_GUIDE.md) · [DEFAULT preset](docs/guides/DEFAULT_MOTION_PRESET.md) · [Vanilla actions](docs/guides/PLAYER_VANILLA_ACTIONS.md) · [Native channels](docs/guides/RIGWORKS_NATIVE_CHANNELS.md) · [KubeJS](docs/guides/CHARACTER_KUBEJS_ACTIONS.md) |
 | Equipment | [Equipment definition](docs/guides/CHARACTER_EQUIPMENT.md) · [3D transform workbench](docs/guides/EQUIPMENT_TRANSFORM_WORKBENCH.md) · [Hand contacts](docs/guides/RIGWORKS_HAND_CONTACTS.md) |
 | MMD | [Import guide and format support](docs/guides/MMD_IMPORT.md) · [Conversion pipeline and verification boundaries](docs/development/MMD_IMPORT_PIPELINE.md) |
+| Unity | [Inspection and Editor export](docs/guides/UNITY_IMPORT.md) · [Implementation plan](docs/development/UNITY_AVATAR_IMPORT_PLAN.md) |
 | Avatar packages | [Authoring sources and ZIP](docs/guides/AVATAR_AUTHORING_SOURCES.md) · [Copies and export options](docs/guides/RIGWORKS_AVATAR_PACKAGE.md) · [Behavior runtime](docs/guides/AVATAR_BEHAVIOR_RUNTIME.md) |
 | Multiplayer | [Configuration sync](docs/guides/CHARACTER_CONFIGURATION_SYNC.md) · [Script reload lifecycle](docs/guides/KUBEJS_RELOAD_LIFECYCLE.md) |
 | Development | [Development guide](docs/guides/DEVELOPMENT.md) · [YSM conversion pipeline](docs/development/YSM_RIGWORKS_PIPELINE.md) · [YSM TODO](docs/development/YSM_PRIORITY_TODO.md) · [Docs index](docs/README.md) |

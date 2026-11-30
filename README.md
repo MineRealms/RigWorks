@@ -38,6 +38,12 @@
 - 随角色一起导出标准 `.rig.zip`，其中包含模型、贴图、配置、Rig、物理和装备数据，不包含原始 PMD/PMX/VMD。
 - 导入专用 C++ 库随 RigWorks 打包，覆盖 Windows/Linux/macOS x64 与 ARM64。SDEF/QDEF 是线性蒙皮近似；MMD 专用着色器、软体、部分形变/约束和摄像机/灯光轨道不等价转换。详见 [MMD 导入指南](docs/guides/MMD_IMPORT.md)。
 
+### Unity 资产工具（实验性）
+
+- **RigWorks > Unity import** 可检查 `.unitypackage` 的资源、Avatar 候选和依赖，导出诊断报告；支持流式读取、大小限制与取消。
+- 提供可选 Unity Editor Worker，将已导入工程中的角色导出为 GLB、骨骼/Humanoid 映射和材质/Morph 清单，供普通工作台继续处理。
+- 当前不等同于完整 VRChat 角色导入：角色轴向校准、动画、控制器、表情和 PhysBone 转换仍有待完成。详见 [Unity 导入指南](docs/guides/UNITY_IMPORT.md)。
+
 ### 原版动作
 
 - 读取真实玩家状态，重定向行走、奔跑、蹲伏、跳跃、游泳、爬行、攀爬、滑翔、骑乘、睡眠与死亡
@@ -110,6 +116,7 @@ Forge 1.20.1 使用 Java 17 与 Oculus / Embeddium，NeoForge 1.21.1 使用 Java
 | 动作 | [动画入门](docs/guides/ANIMATION_BEGINNER_GUIDE.md) · [DEFAULT 预设](docs/guides/DEFAULT_MOTION_PRESET.md) · [原版动作](docs/guides/PLAYER_VANILLA_ACTIONS.md) · [原生通道](docs/guides/RIGWORKS_NATIVE_CHANNELS.md) · [KubeJS](docs/guides/CHARACTER_KUBEJS_ACTIONS.md) |
 | 装备 | [装备定义](docs/guides/CHARACTER_EQUIPMENT.md) · [3D 变换工作台](docs/guides/EQUIPMENT_TRANSFORM_WORKBENCH.md) · [手部接触](docs/guides/RIGWORKS_HAND_CONTACTS.md) |
 | MMD | [导入指南与格式支持范围](docs/guides/MMD_IMPORT.md) · [转换管线与验证边界](docs/development/MMD_IMPORT_PIPELINE.md) |
+| Unity | [检查与 Editor 导出](docs/guides/UNITY_IMPORT.md) · [实现计划](docs/development/UNITY_AVATAR_IMPORT_PLAN.md) |
 | 角色包 | [作者源码与 ZIP](docs/guides/AVATAR_AUTHORING_SOURCES.md) · [角色副本与导出选项](docs/guides/RIGWORKS_AVATAR_PACKAGE.md) · [动作包运行时](docs/guides/AVATAR_BEHAVIOR_RUNTIME.md) |
 | 多人 | [配置同步](docs/guides/CHARACTER_CONFIGURATION_SYNC.md) · [脚本重载生命周期](docs/guides/KUBEJS_RELOAD_LIFECYCLE.md) |
 | 开发 | [开发指南](docs/guides/DEVELOPMENT.md) · [YSM 转换管线](docs/development/YSM_RIGWORKS_PIPELINE.md) · [YSM TODO](docs/development/YSM_PRIORITY_TODO.md) · [文档索引](docs/README.md) |

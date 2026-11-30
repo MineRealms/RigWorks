@@ -1,0 +1,119 @@
+# Unity Avatar Import
+
+Unity import currently has two separate tools: package inspection in RigWorks
+and geometry export from an installed Unity Editor. They do not yet form a
+one-click, fully calibrated VRChat-to-Minecraft avatar converter.
+
+## Supported Scope
+
+| Tool | Available output | Current boundary |
+| --- | --- | --- |
+| RigWorks package inspection | Streaming `.unitypackage` extraction, GUID/fileID graph, avatar candidates, missing dependencies and JSON reports | Does not reconstruct the effective avatar or install a player profile. |
+| Optional Unity worker | GLB meshes, skinning, supported textures/materials, Morph defaults, stable node names and Humanoid mapping metadata | Shader approximation, animation conversion, calibration and behavior support must be checked separately. |
+| Existing RigWorks model import | Open the generated GLB in the normal Workbench | Role mapping, reference axes, feet/height, equipment and behavior still need authoring before gameplay acceptance. |
+
+Unity packages, VPM packages and AssetBundles are different inputs. The package
+reader accepts the traditional gzip/TAR `.unitypackage` format. It does not
+install dependencies or run source C#, DLLs or Editor scripts.
+
+## Inspect A Package
+
+Press `L`, then open **RigWorks > Unity import**. Use **Open package**, review
+**Avatars**, **Diagnostics** and **Assets**, and select the intended avatar.
+**Save report** writes a report under `rigworks/import-reports/` in the game
+directory. Selecting a candidate does not apply it to the player.
+
+Inspection runs off the render thread, supports cancellation, and releases its
+temporary extraction when the page closes or another package is selected.
+Missing SDK scripts, unresolved FBX subassets, nested Prefabs and binary
+serialized assets are reported rather than silently discarded.
+
+For inspection without launching Minecraft:
+
+```powershell
+.\gradlew.bat ':1.21.1-neoforge:unityInspect' `
+  '-PunityPackage=G:/Avatars/Avatar.unitypackage' `
+  '-PunityReport=build/unity-inspection/avatar.json' `
+  '-PassimpLoaderDir=H:/MinecraftMods/AssimpLoader' --console=plain
+```
+
+Optional properties:
+
+| Property | Meaning |
+| --- | --- |
+| `unityExtract` | New output directory for reconstructed `Assets`/`Packages` files and `.meta` files. Existing directories are not overwritten. |
+| `unityStaging` | Parent of the job's temporary extraction directory. |
+| `unityCandidate` | Candidate index to record in the report. |
+| `unityYamlNodes` | Explicit YAML node budget, at most 8,000,000. |
+
+The task also exists on `1.20.1-forge`. Quote task names and `-P...` arguments
+when invoking Gradle from PowerShell. Reports use create-new semantics; choose a
+new report path for each run.
+
+## Resource Budgets
+
+The `[unityImport]` section of `rigworks-client.toml` configures compressed,
+expanded, single-member, entry-count, metadata and YAML limits. Defaults include:
+
+| Limit | Default |
+| --- | --- |
+| Compressed package | 2 GiB |
+| Total expanded data | 8 GiB |
+| One member | 1 GiB |
+| Archive entries | 100,000 |
+| Metadata member | 2 MiB |
+| One YAML resource | 16 MiB |
+| Total YAML bytes | 64 MiB |
+| YAML nodes | 2,000,000 |
+
+Payloads stream to disk. Graph objects still consume heap, so a very large YAML
+resource can reach the node budget even when its package is small. A budget
+failure identifies the limit; raise it deliberately after checking the source.
+The CLI task uses a 512 MiB heap. Archive links, escaping paths, duplicate or
+case-colliding names and invalid object identities are rejected independently
+of these budgets.
+
+## Export From Unity
+
+The [optional Editor worker](../../tools/unity-worker/README.md) is a local UPM
+package. It uses pinned Khronos UnityGLTF 2.25.1 and requires a project where the
+desired avatar is already imported. Use the source's matching Unity/SDK setup
+when effective build behavior matters. Installing a package into Unity can
+execute its Editor code; the static RigWorks inspector does not authorize or
+perform that step.
+
+Select the original avatar root and choose
+**Tools > RigWorks > Export selected avatar source...**. The worker writes a new
+directory containing:
+
+```text
+model.glb
+rigworks-unity-source.json
+```
+
+The report links source hierarchy identities to unique exported node names and
+records Unity's actual Humanoid mapping. Its `neutralRotation` is the emitted
+local quaternion, not a ready-made RigWorks `referenceRotation` or
+`nativeRotation`. Calibrate against imported skin bind data as described in
+[Custom Rig Native Pose Calibration](CUSTOM_RIG_NATIVE_CALIBRATION.md).
+
+Exports use a render-only copy with native Unity components. The source scene,
+meshes, materials and script components are preserved. Unused null skin slots
+are removed from the copy; a missing bone that carries weight fails conversion.
+Material parameters are approximated by UnityGLTF. This does not reproduce
+lilToon, Poiyomi, VRChat controllers, PhysBones or arbitrary shader effects.
+
+Open `model.glb` using the ordinary Workbench model importer. Consult the report
+before setting roles and axes. The source report is conversion provenance,
+not a `profile.json` or a `.rig.zip`. After calibration, author and export a
+normal RigWorks avatar package through the existing Workbench workflow.
+
+## Validation
+
+Use the [avatar validation workflow](AVATAR_VALIDATION_WORKFLOW.md) for imported
+skin bounds, Morph defaults and clip sampling, followed by actual player-action
+checks. A successful archive inspection or GLB load does not prove working
+Minecraft motion, equipment or physics.
+
+Implementation status and the remaining conversion phases are tracked in the
+[Unity import plan](../development/UNITY_AVATAR_IMPORT_PLAN.md).
