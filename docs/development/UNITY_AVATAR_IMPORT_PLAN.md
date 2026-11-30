@@ -1,8 +1,9 @@
 # Unity Avatar Import Plan
 
 Status: implementation in progress, 2026-12-01. P0 inspection is implemented on
-both supported game nodes. The optional P1 geometry worker has compiled and run
-in the open Unity project; full calibrated avatar installation is still pending.
+both supported game nodes. The optional worker has run in the open Unity
+project, and a normalized VoidLily preview avatar ZIP has passed an offline
+round trip. Live avatar acceptance and complete semantic conversion are pending.
 
 Usage: [Unity import guide](../guides/UNITY_IMPORT.md). Evidence:
 [2026-12-01 validation](UNITY_IMPORT_VALIDATION_2026-12-01.md).
@@ -184,14 +185,18 @@ No new native dependency is needed for TAR/YAML inspection.
   solved Humanoid clips are implemented and tested with controlled fixtures.
   VoidLily exports 13 expression/shape clips; 14 visibility-only clips are
   diagnosed as unsupported. A neutral 1.85-unit height/feet normalization option
-  is available. Avatar-specific end-effector checks, neutral/reference axis
-  calibration and player-action policy remain separate gates; exported local
-  quaternions are not calibration results.
+  is available. A separate Java author derives arms-down corrections and
+  head-local forward from actual skin bind matrices for complete 21-role worker
+  exports. VoidLily also passed 12 offline DEFAULT input scenarios. Source local
+  quaternions are never treated as calibration results; contact/render quality
+  and live player-action behavior remain separate gates.
 - P3: not implemented. Controllers, expression behavior, PhysBones and unknown
   source components receive explicit diagnostics.
-- P4: normal GLB Workbench import can inspect the geometry. Automatic profile
-  generation, Unity-source import handoff and calibrated `.rig.zip` round trips
-  remain pending.
+- P4: the explicit `unityPackageAvatar` CLI generates a normal preview avatar
+  ZIP with a RigWorks extension and profile. The VoidLily ZIP passed formal
+  Workbench export/import with unchanged model hash and visual configuration.
+  Source Morph defaults remain intact. Automatic GUI-to-Editor handoff,
+  authoring overrides and end-to-end client installation remain pending.
 - P5: not performed. Offline scene loading does not establish gameplay support.
 
 Start P1/P2 with VoidLily and a small controlled Generic/Humanoid fixture.

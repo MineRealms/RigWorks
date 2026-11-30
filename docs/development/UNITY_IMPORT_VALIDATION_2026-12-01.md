@@ -139,11 +139,67 @@ the final export has two strictly ordered samples per expression. Earlier
 experimental output directories are retained locally as evidence, not release
 artifacts.
 
+## Preview Avatar Package And DEFAULT Motion
+
+`TESTED_OFFLINE`: `UnityWorkerAvatarAuthor` derives both arm-segment
+corrections and head-local forward from actual skin bind data. Seven fixtures
+cover differing scene/bind poses, source preservation, strict role/ancestry/hash
+checks, invalid calibration frames and preservation of nonuniform leg binds.
+Five package-entry fixtures cover existing output, missing input, malformed
+reports, duplicate keys and depth limits. All 12 passed on both game nodes;
+together with the previous 63 focused cases, 75 cases per node have passed
+across the recorded runs. Both bundled-JAR structure checks passed again.
+
+The first package invocation lacked the engine's additional runtime classpath;
+the Gradle task now includes it. The next attempt rejected VoidLily's authored
+knee scale `1.00000012, 1.00000036, 1.00667131`. Calibration now checks unchanged
+branches as finite positive affine matrices and preserves them. Only arm/head
+frames being automatically calibrated require uniform orthogonal bases.
+The corresponding regression passes; the source model was not rewritten.
+
+`unityPackageAvatar` completed with a 512 MiB heap and published:
+
+```text
+build/unity-worker/VoidLily-1.85-preview.rig.zip
+```
+
+Observed ZIP size: 11,302,540 bytes. It contains the unchanged GLB, a normal
+Workbench manifest/document, embedded RigWorks visual/profile/equipment data
+and conversion provenance. The tool used the formal Workbench exporter and
+importer, checked the model hash, visual digest, humanoid node references and
+mesh/clip inventory, and removed its private temporary projects. No Unity
+project or unrelated adjacent inspection files are packaged.
+
+The package was extracted locally to
+`build/unity-worker/voidlily-package-roundtrip-20261201/` and checked with the
+ordinary avatar validator using its actual profile. Twelve DEFAULT input
+scenarios ran for 21 ticks each: stand, walk, run, crouch, crouch-walk, jump,
+swimming, bow, crossbow, sword, tool and left shield. Matrices remained finite;
+maximum ankle goal error was `4.966386e-7` units, and maximum paired-hand goal
+error was `4.204795e-7` units. These are solver target errors, not measured
+shoe-floor or weapon-grip errors. Final crouch mesh minimum Y was
+`-0.0024024807`; exact floor contact remains unverified. Native overlays,
+equipment rendering and physics were outside this offline check.
+
+The four arm direction errors were at most `8.650092e-8`, with segment lengths
+preserved to approximately `1.4e-7` units. Head-local forward is approximately
+`[0, -1.192093e-7, -1]`, paired with model yaw 180 degrees. Profile scale remains
+1; DEFAULT motion can change pose height from the normalized neutral height.
+Morph defaults remain in the GLB, and the action clip mapping is empty so facial
+expressions cannot become body actions. Physics is disabled until converted.
+
+`UNVERIFIED_LIVE`: no Minecraft client was launched. The package is a preview,
+not a completed VRChat avatar conversion. Unity console check found no errors
+since cursor 203; current console errors were zero and compilation was healthy.
+Background auto-tick was restored to its prior disabled setting.
+
 ## Remaining Gates
 
 `UNVERIFIED_LIVE`: Minecraft Workbench appearance, calibrated player actions,
 equipment, first person, shaders and multiplayer behavior. Also outstanding are
-avatar-specific clip/end-effector validation, controller/descriptor/physics conversion, material-family
-adapters and transactional publication of a completed avatar package.
+avatar-specific clip/contact validation, controller/descriptor/physics conversion,
+material-family adapters and GUI handoff to the Editor worker. Offline preview
+package publication and round-trip verification are implemented; live
+installation and full avatar acceptance are not.
 
 The current report's `rigWorksAvatarComplete=false` is intentional.

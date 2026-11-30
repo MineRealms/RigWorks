@@ -111,11 +111,45 @@ lilToon, Poiyomi, VRChat controllers, PhysBones or arbitrary shader effects.
 
 Open `model.glb` using the ordinary Workbench model importer. Consult the report
 before setting roles and axes. The source report is conversion provenance,
-not a `profile.json` or a `.rig.zip`. After calibration, author and export a
-normal RigWorks avatar package through the existing Workbench workflow.
+not itself a `profile.json` or a `.rig.zip`. Author and export a normal RigWorks
+avatar package through the existing Workbench workflow, or use the explicit
+preview-package step below for supported normalized worker output.
 For normalized output, use profile scale `1` to retain the authored height;
 ordinary model autodiscovery can otherwise suggest its own scale. Source facial
 clips do not supply Minecraft locomotion, item poses or player-action timing.
+
+## Build A Preview Avatar Package
+
+For normalized worker 0.2.0 / UnityGLTF 2.25.1 output with all 21 Humanoid roles:
+
+```powershell
+.\gradlew.bat ':1.21.1-neoforge:unityPackageAvatar' `
+  '-PunityWorkerSource=C:/AvatarExports/VoidLily' `
+  '-PunityAvatarOutput=C:/AvatarExports/VoidLily-preview.rig.zip' `
+  '-PassimpLoaderDir=H:/MinecraftMods/AssimpLoader' --console=plain
+```
+
+The tool checks the GLB against the report's SHA-256, uses actual imported
+`SkinBindPose` matrices to calibrate both arm segments downward and derives
+head-local forward. It keeps profile scale `1`, source Morph weights and the
+original model bytes. It does not copy report quaternions into axis calibration.
+Degenerate, reflected or nonuniform arm/head calibration frames fail; authored
+nonuniform scales elsewhere remain unchanged and require pose review.
+
+It writes a new ordinary Workbench ZIP with a RigWorks extension, embedded
+profile/equipment configuration and conversion limits. Existing ZIPs are never
+overwritten. The tool reimports its package and checks model SHA-256, visual
+configuration, humanoid nodes and mesh/clip counts before publishing. It runs
+with a 512 MiB Java heap and uses streamed hashing/copying. Source scripts,
+absolute source paths and unrelated project files are not included.
+
+Import this ZIP through **RigWorks > Import avatar**. Select `DEFAULT` to use
+the shared Java motion library, or `Vanilla` for native pose retargeting. Source
+expressions stay available as clips; no facial clip is assigned to a player body
+action. The package has no converted PhysBones or controller behavior, and
+equipment mounts require visual adjustment. This step is an offline preview
+package, not Minecraft gameplay acceptance. The **Unity import** inspection
+page does not yet launch the Editor worker or install its result automatically.
 
 ## Validation
 

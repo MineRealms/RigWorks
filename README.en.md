@@ -42,7 +42,8 @@ Available for Forge 1.20.1 and NeoForge 1.21.1. Import FBX / GLB files with cust
 
 - **RigWorks > Unity import** inspects `.unitypackage` resources, avatar candidates and dependencies, with reports, streaming extraction, limits and cancellation.
 - An optional Unity Editor worker exports an already imported avatar as GLB with skeleton/Humanoid metadata, materials/Morphs and optional 30/60 Hz clips. Uniform 1.85-unit normalization and feet alignment are available.
-- This is not complete VRChat avatar import. Axis calibration, player-action mapping, controller, expression behavior and PhysBone conversion still require further work. See the [Unity import guide](docs/guides/UNITY_IMPORT.md).
+- Normalized worker exports with a complete Humanoid map can become ordinary `.rig.zip` preview avatars, with arms-down/head-forward calibration and the existing `DEFAULT` motion option.
+- This is not complete VRChat avatar import. Equipment contacts, live player behavior, controllers, expression behavior and PhysBones still need further work. See the [Unity import guide](docs/guides/UNITY_IMPORT.md).
 
 ### Vanilla actions
 

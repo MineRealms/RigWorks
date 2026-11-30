@@ -178,8 +178,14 @@ VoidLily's normalized sample also exported 13 expression/shape clips which the
 actual engine loaded. Fourteen accessory visibility clips were diagnosed as
 unsupported. These are source expressions, not Minecraft locomotion presets.
 
-Unity 2022.3 compilation, avatar-specific end-effector validation, neutral-axis
-calibration, shader equivalence and Minecraft gameplay remain separate gates. A successful GLB
+Normalized output with all 21 Humanoid roles can be passed to the Java
+`unityPackageAvatar` task. It uses actual imported skin bind matrices for a
+separate arms-down/head-forward calibration, then creates and reimports an
+ordinary preview avatar ZIP. See [the package guide](../../docs/guides/UNITY_IMPORT.md#build-a-preview-avatar-package).
+The worker report's local rotations are not calibration inputs.
+
+Unity 2022.3 compilation, avatar-specific contact validation,
+shader equivalence and Minecraft gameplay remain separate gates. A successful GLB
 write does not establish controller, physics or player-action compatibility.
 
 ## API Sources

@@ -42,7 +42,8 @@
 
 - **RigWorks > Unity import** 可检查 `.unitypackage` 的资源、Avatar 候选和依赖，导出诊断报告；支持流式读取、大小限制与取消。
 - 提供可选 Unity Editor Worker，将已导入工程中的角色导出为 GLB、骨骼/Humanoid 映射、材质/Morph 和可选 30/60 Hz 动作片段；可等比例归一化到 1.85 格并对齐脚底。
-- 当前不等同于完整 VRChat 角色导入：角色轴向校准、玩家动作映射、控制器、表情行为和 PhysBone 转换仍有待完成。详见 [Unity 导入指南](docs/guides/UNITY_IMPORT.md)。
+- 已归一化且具有完整 Humanoid 映射的 Worker 输出可生成普通 `.rig.zip` 预览角色包，包含手臂下垂与头部朝向标定，可选择内置 `DEFAULT` 动作。
+- 当前不等同于完整 VRChat 角色导入：装备接触、实机动作、控制器、表情行为和 PhysBone 转换仍需处理。详见 [Unity 导入指南](docs/guides/UNITY_IMPORT.md)。
 
 ### 原版动作
 
