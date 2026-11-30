@@ -1,0 +1,10 @@
+{
+  "name": "cn.minerealms.rigworks.unity-worker",
+  "displayName": "RigWorks Unity Avatar Worker",
+  "version": "0.2.0",
+  "unity": "2022.3",
+  "description": "Editor-only avatar geometry, sampled clip export and source diagnostics for RigWorks.",
+  "dependencies": {
+    "org.khronos.unitygltf": "2.25.1"
+  }
+}

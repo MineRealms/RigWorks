@@ -1,0 +1,12 @@
+{
+  "name": "RigWorks.UnityWorker.Editor.Tests",
+  "rootNamespace": "RigWorks.UnityWorker.Tests",
+  "references": ["RigWorks.UnityWorker.Editor", "UnityGLTFScripts"],
+  "includePlatforms": ["Editor"],
+  "optionalUnityReferences": ["TestAssemblies"],
+  "overrideReferences": true,
+  "precompiledReferences": ["Newtonsoft.Json.dll"],
+  "defineConstraints": ["UNITY_INCLUDE_TESTS"],
+  "autoReferenced": false,
+  "noEngineReferences": false
+}

@@ -9,7 +9,7 @@ one-click, fully calibrated VRChat-to-Minecraft avatar converter.
 | Tool | Available output | Current boundary |
 | --- | --- | --- |
 | RigWorks package inspection | Streaming `.unitypackage` extraction, GUID/fileID graph, avatar candidates, missing dependencies and JSON reports | Does not reconstruct the effective avatar or install a player profile. |
-| Optional Unity worker | GLB meshes, skinning, supported textures/materials, Morph defaults, stable node names and Humanoid mapping metadata | Shader approximation, animation conversion, calibration and behavior support must be checked separately. |
+| Optional Unity worker | GLB meshes, skinning, supported textures/materials, Morph defaults, stable node names, Humanoid mapping and optional sampled clips | Shader approximation, avatar-specific animation checks, calibration and behavior support remain separate gates. |
 | Existing RigWorks model import | Open the generated GLB in the normal Workbench | Role mapping, reference axes, feet/height, equipment and behavior still need authoring before gameplay acceptance. |
 
 Unity packages, VPM packages and AssetBundles are different inputs. The package
@@ -91,6 +91,12 @@ model.glb
 rigworks-unity-source.json
 ```
 
+Use **Export selected avatar (1.85 + clips)...** for uniformly scaled and
+grounded geometry with 30 Hz source clips. The API also supports 60 Hz and
+explicit clip selection. Transform/Morph curves and valid-Avatar Humanoid poses
+can be sampled. Events, object/material references and visibility tracks are
+omitted with diagnostics. Controllers and constraints are not evaluated.
+
 The report links source hierarchy identities to unique exported node names and
 records Unity's actual Humanoid mapping. Its `neutralRotation` is the emitted
 local quaternion, not a ready-made RigWorks `referenceRotation` or
@@ -107,6 +113,9 @@ Open `model.glb` using the ordinary Workbench model importer. Consult the report
 before setting roles and axes. The source report is conversion provenance,
 not a `profile.json` or a `.rig.zip`. After calibration, author and export a
 normal RigWorks avatar package through the existing Workbench workflow.
+For normalized output, use profile scale `1` to retain the authored height;
+ordinary model autodiscovery can otherwise suggest its own scale. Source facial
+clips do not supply Minecraft locomotion, item poses or player-action timing.
 
 ## Validation
 

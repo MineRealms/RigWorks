@@ -41,8 +41,8 @@
 ### Unity 资产工具（实验性）
 
 - **RigWorks > Unity import** 可检查 `.unitypackage` 的资源、Avatar 候选和依赖，导出诊断报告；支持流式读取、大小限制与取消。
-- 提供可选 Unity Editor Worker，将已导入工程中的角色导出为 GLB、骨骼/Humanoid 映射和材质/Morph 清单，供普通工作台继续处理。
-- 当前不等同于完整 VRChat 角色导入：角色轴向校准、动画、控制器、表情和 PhysBone 转换仍有待完成。详见 [Unity 导入指南](docs/guides/UNITY_IMPORT.md)。
+- 提供可选 Unity Editor Worker，将已导入工程中的角色导出为 GLB、骨骼/Humanoid 映射、材质/Morph 和可选 30/60 Hz 动作片段；可等比例归一化到 1.85 格并对齐脚底。
+- 当前不等同于完整 VRChat 角色导入：角色轴向校准、玩家动作映射、控制器、表情行为和 PhysBone 转换仍有待完成。详见 [Unity 导入指南](docs/guides/UNITY_IMPORT.md)。
 
 ### 原版动作
 

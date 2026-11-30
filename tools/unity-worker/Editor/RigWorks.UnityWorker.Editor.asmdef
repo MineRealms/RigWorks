@@ -1,0 +1,10 @@
+{
+  "name": "RigWorks.UnityWorker.Editor",
+  "rootNamespace": "RigWorks.UnityWorker",
+  "references": ["UnityGLTFScripts", "GLTFSerialization", "Unity.Collections"],
+  "includePlatforms": ["Editor"],
+  "overrideReferences": true,
+  "precompiledReferences": ["Newtonsoft.Json.dll"],
+  "autoReferenced": true,
+  "noEngineReferences": false
+}

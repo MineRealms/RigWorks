@@ -180,9 +180,13 @@ No new native dependency is needed for TAR/YAML inspection.
   defaults export through pinned UnityGLTF 2.25.1. The report preserves source
   shader and Humanoid metadata. Java-only effective Prefab conversion is not
   implemented.
-- P2: Humanoid mapping and Morph metadata are present. Neutral/reference axis
-  calibration, solved source-clip conversion and player-action policy remain
-  separate gates; exported local quaternions are not calibration results.
+- P2: Humanoid mapping, Morph defaults and optional 30/60 Hz Transform/Morph and
+  solved Humanoid clips are implemented and tested with controlled fixtures.
+  VoidLily exports 13 expression/shape clips; 14 visibility-only clips are
+  diagnosed as unsupported. A neutral 1.85-unit height/feet normalization option
+  is available. Avatar-specific end-effector checks, neutral/reference axis
+  calibration and player-action policy remain separate gates; exported local
+  quaternions are not calibration results.
 - P3: not implemented. Controllers, expression behavior, PhysBones and unknown
   source components receive explicit diagnostics.
 - P4: normal GLB Workbench import can inspect the geometry. Automatic profile

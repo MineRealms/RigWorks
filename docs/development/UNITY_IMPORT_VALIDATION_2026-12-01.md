@@ -5,7 +5,7 @@ loading. It is not Minecraft gameplay acceptance.
 
 ## Java Inspection And Packaging
 
-`TESTED_OFFLINE`: 58 focused tests passed on each of `1.20.1-forge` and
+`TESTED_OFFLINE`: 63 focused tests passed on each of `1.20.1-forge` and
 `1.21.1-neoforge`, covering the Unity archive/graph/service and existing avatar
 import lifecycle. Both nodes also passed `verifyBundledJar`, including the
 private relocated import library in standalone and engine-bundled packaging.
@@ -44,7 +44,11 @@ A real 79,238,146-byte `10690-gawr-gura-4.unitypackage` was inspected with the C
   duplicate names/source preservation, nonzero skin/Morph defaults, missing
   material cleanup, unused missing-bone compaction, weighted missing-bone
   rejection. These did not run through Test Runner discovery because the live
-  project's manifest did not enable the package's test assembly.
+  project's manifest did not enable the package's test assembly. Later additions
+  brought the executed total to 14: seven geometry/normalization checks and
+  seven animation checks, including real GLB time/position/rotation/Morph
+  values, event/object-track omission, budgets, ambiguous targets, solved
+  Humanoid motion and strictly increasing single-frame clip times.
 
 The geometry-only output is at `build/unity-worker/voidlily-20261201/`:
 
@@ -87,8 +91,8 @@ bounds after the same root translation removal and handedness conversion:
 
 | | Unity baked | Engine imported |
 | --- | --- | --- |
-| Minimum XYZ | `[-0.77452594, 0.00359023362, -0.193146944]` | `[-0.7745239, 0.004027526, -0.1931468]` |
-| Maximum XYZ | `[0.77452296, 1.82615924, 0.5043875]` | `[0.7745271, 1.8261594, 0.5043871]` |
+| Minimum XYZ | `[-0.77452296, 0.00359023362, -0.193146944]` | `[-0.7745239, 0.004027526, -0.1931468]` |
+| Maximum XYZ | `[0.77452594, 1.82615924, 0.5043875]` | `[0.7745271, 1.8261594, 0.5043871]` |
 | Height | `1.822569` | `1.8221319` |
 
 Maximum axis-coordinate difference is approximately 0.00044 source units. This
@@ -97,11 +101,49 @@ to 1.85 blocks. Local machine reports are `engine-inspection.json` and
 `unity-baked-bounds.json` beside the GLB; generated/source avatar assets are not
 committed to the repository.
 
+### Sampled Clips And Normalized Output
+
+Worker 0.2 also exported actual animation accessors through UnityGLTF. A known
+one-second fixture was loaded by the engine with one skeletal and one Morph
+channel. At 0%, 50% and 99.9%, observed X translation was `0, -1, -1.998` and
+Morph weight was `0.25, 0.5, 0.74949998`. At 50%, rotation was
+`[0, 0, -0.38268346, 0.9238795]`, matching the expected converted 45-degree
+rotation. UnityGLTF mirrors X; the engine's glTF import also reflects Z. The
+comparison uses both transformations. The first inspection accidentally named
+a nonexistent sample joint; it was rerun using the exact exported joint name
+and `sample_node_known=true` before these pose values were accepted.
+
+The final VoidLily output is
+`build/unity-worker/voidlily-1.85-final-20261201/`:
+
+| Output | Observed value |
+| --- | --- |
+| GLB bytes | 16,463,884 |
+| SHA-256 | `26d81ccce8e2e196ad21322745903f790938c468c1810525ab7a0c0677213466` |
+| Nodes | 313, including the generated normalization parent |
+| Imported mesh primitives / weighted bones | 37 / 250 |
+| Emitted clips | 13 expression/shape clips |
+| Omitted clips | 14 accessory visibility clips, with reasons |
+| Requested height | 1.85 units, uniform scale `1.01505077` |
+| Engine neutral bounds Y / height | `0.00044388254 .. 1.8500003` / `1.8495563` |
+
+These source clips are facial/shape presets rather than Minecraft locomotion.
+The importer no longer suggests Morph-only clips as body actions. The explicit
+normalization layer leaves an approximately 0.00044-unit engine skin/Morph
+bound difference; it does not establish foot IK contact or neutral-axis
+calibration. Profile scale must remain `1` to preserve this authored height.
+
+The single-frame expression data exposed a duplicate-float-time bug in the
+initial sampler. It was fixed and covered by the seventh animation fixture;
+the final export has two strictly ordered samples per expression. Earlier
+experimental output directories are retained locally as evidence, not release
+artifacts.
+
 ## Remaining Gates
 
 `UNVERIFIED_LIVE`: Minecraft Workbench appearance, calibrated player actions,
 equipment, first person, shaders and multiplayer behavior. Also outstanding are
-source-clip solving, controller/descriptor/physics conversion, material-family
+avatar-specific clip/end-effector validation, controller/descriptor/physics conversion, material-family
 adapters and transactional publication of a completed avatar package.
 
 The current report's `rigWorksAvatarComplete=false` is intentional.
