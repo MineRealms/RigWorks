@@ -562,6 +562,22 @@ tasks.register('unityInspect', JavaExec) {
     }
 }
 
+tasks.register('unityPackageAvatar', JavaExec) {
+    group = 'rigworks'
+    description = 'Authors a calibrated preview avatar package from an explicit Unity worker output.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath + configurations.additionalRuntimeClasspath + files(unityImportLibrariesJar)
+    mainClass = 'cn.minerealms.rigworks.unity.importing.UnityWorkerPackageCli'
+    maxHeapSize = '512m'
+    doFirst {
+        def source = project.findProperty('unityWorkerSource')
+        def output = project.findProperty('unityAvatarOutput')
+        if (source == null || output == null)
+            throw new GradleException('unityPackageAvatar requires -PunityWorkerSource=<directory> and -PunityAvatarOutput=<new ZIP>')
+        args '--source', rootProject.file(source).absolutePath, '--output', rootProject.file(output).absolutePath
+    }
+}
+
 // Process the non-main source sets with the same Stonecutter target rules as production sources.
 stonecutter.tasks.configureSource(sourceSets.integration)
 stonecutter.tasks.configureSource(sourceSets.test)
