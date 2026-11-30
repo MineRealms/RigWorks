@@ -38,12 +38,16 @@ public final class UnityImportService {
             if (result.isCancelled()) control.cancel();
         });
         WORKER.execute(() -> {
+            Path selectedSource = null;
             UnityInspection inspection = null;
             try {
                 control.checkCancelled();
                 var source = picker.choose();
                 control.checkCancelled();
-                if (source.isPresent()) inspection = inspect(source.get(), staging, options, control);
+                if (source.isPresent()) {
+                    selectedSource = source.get().toAbsolutePath().normalize();
+                    inspection = inspect(selectedSource, staging, options, control);
+                }
                 synchronized (control) {
                     control.checkCancelled();
                     control.complete(inspection == null ? "No file selected" : "Inspection ready");
@@ -53,9 +57,10 @@ public final class UnityImportService {
                 else if (inspection != null) { inspection.close(); inspection = null; }
             } catch (Throwable error) {
                 if (inspection != null) try { inspection.close(); } catch (IOException cleanup) { error.addSuppressed(cleanup); }
+                var failedStage = control.progress().stage();
                 control.fail(error);
                 if (control.progress().stage() != AvatarImportControl.Stage.CANCELLED)
-                    LOGGER.warn("Unity package inspection failed stage={}", control.progress().stage(), error);
+                    LOGGER.warn("Unity package inspection failed source={} stage={}", selectedSource, failedStage, error);
                 BUSY.set(false);
                 result.completeExceptionally(error);
             }

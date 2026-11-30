@@ -67,6 +67,7 @@ class UnityAssetGraphTest {
         var candidate = graph.candidates().get(0);
         assertEquals("Avatar", candidate.rootName());
         assertTrue(candidate.dependenciesComplete());
+        assertTrue(candidate.needsUnityWorker());
         assertTrue(candidate.reasons().stream().anyMatch(r -> r.contains("Descriptor") && r.contains("heuristic")));
         assertTrue(candidate.score() >= 260);
         assertFalse(graph.summary().get("conversionComplete").getAsBoolean());
@@ -244,6 +245,69 @@ class UnityAssetGraphTest {
         assertEquals(1, graph.candidates().size());
         assertEquals(2, graph.candidates().get(0).rootFileId());
         assertEquals("Character", graph.candidates().get(0).rootName());
+    }
+
+    @Test void ordinarySceneNeedsUnityForPresentFbxSubassets() throws Exception {
+        var graph = analyze(entry(A, "Assets/Character.unity", root() + """
+                --- !u!137 &137
+                SkinnedMeshRenderer:
+                  m_GameObject: {fileID: 1}
+                  m_Mesh: {fileID: 4300000, guid: %s, type: 3}
+                """.formatted(B)), entry(B, "Assets/Body.fbx", "Kaydara FBX Binary"));
+        var candidate = graph.candidates().get(0);
+        assertTrue(candidate.dependenciesComplete(), "the source file exists in the archive");
+        assertTrue(candidate.needsUnityWorker(), "the imported FBX object/fileID has not been decoded");
+        assertTrue(candidate.reasons().stream().anyMatch(reason -> reason.contains("subasset")));
+        assertTrue(graph.summary().getAsJsonArray("candidates").get(0).getAsJsonObject().get("needsUnityWorker").getAsBoolean());
+    }
+
+    @Test void unityResolutionPropagatesThroughMaterialDependenciesButNotUnrelatedAssets() throws Exception {
+        var graph = analyze(entry(A, "Assets/Avatar.prefab", root() + """
+                --- !u!137 &137
+                SkinnedMeshRenderer:
+                  m_GameObject: {fileID: 1}
+                  m_Materials: [{fileID: 2100000, guid: %s, type: 2}]
+                """.formatted(B)), entry(B, "Assets/Face.mat", """
+                --- !u!21 &2100000
+                Material:
+                  m_Texture: {fileID: 2800000, guid: %s, type: 3}
+                """.formatted(C)), entry(C, "Assets/Face.png", "texture bytes"),
+                entry(D, "Assets/Other.prefab", root()), entry(E, "Assets/Unused.controller", "binary controller"));
+        var avatar = graph.candidates().stream().filter(candidate -> candidate.guid().equals(A)).findFirst().orElseThrow();
+        var other = graph.candidates().stream().filter(candidate -> candidate.guid().equals(D)).findFirst().orElseThrow();
+        assertTrue(avatar.dependenciesComplete());
+        assertTrue(avatar.needsUnityWorker());
+        assertTrue(other.dependenciesComplete());
+        assertFalse(other.needsUnityWorker(), "unreferenced imported resources cannot affect another avatar");
+    }
+
+    @Test void binaryDependenciesAndMissingObjectsCannotClaimCompleteStaticResolution() throws Exception {
+        var graph = analyze(entry(A, "Assets/Avatar.prefab", root() + """
+                --- !u!95 &95
+                Animator:
+                  m_GameObject: {fileID: 1}
+                  m_Controller: {fileID: 9100000, guid: %s, type: 2}
+                """.formatted(B)), entry(B, "Assets/Animation.controller", "binary controller"));
+        assertTrue(graph.candidates().get(0).needsUnityWorker());
+        var missing = analyze(entry(C, "Assets/Missing.prefab", root() + """
+                --- !u!137 &137
+                SkinnedMeshRenderer:
+                  m_GameObject: {fileID: 1}
+                  m_Bones: [{fileID: 999}]
+                """));
+        assertFalse(missing.candidates().get(0).dependenciesComplete());
+        assertTrue(missing.candidates().get(0).needsUnityWorker());
+    }
+
+    @Test void deferredResolutionPropagatesThroughCyclesWithoutChangingSourceCompleteness() throws Exception {
+        var graph = analyze(entry(A, "Assets/Avatar.prefab", root() + referenceDoc(B)),
+                entry(B, "Assets/Configuration.asset", referenceDoc(A) + """
+                        --- !u!114 &2
+                        MonoBehaviour:
+                          mesh: {fileID: 4300000, guid: %s, type: 3}
+                        """.formatted(C)), entry(C, "Assets/Body.fbx", "FBX binary"));
+        assertTrue(graph.candidates().get(0).dependenciesComplete());
+        assertTrue(graph.candidates().get(0).needsUnityWorker());
     }
 
     @Test void aTextHeaderWithoutObjectsIsNotAValidPrefab() throws Exception {

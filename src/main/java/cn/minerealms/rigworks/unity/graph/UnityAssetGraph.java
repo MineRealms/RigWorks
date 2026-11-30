@@ -53,6 +53,7 @@ public final class UnityAssetGraph {
     }
     public record Reference(ObjectKey source, String field, ObjectKey target, Integer type, Resolution resolution) {}
     public record Diagnostic(Severity severity, String code, String assetPath, long fileId, String field, String message) {}
+    /** Indexed dependencies can be complete while their imported Unity subobjects still need resolution. */
     public record AvatarCandidate(String guid, String assetPath, long rootFileId, String rootName, int score,
                                   List<String> reasons, boolean dependenciesComplete, boolean needsUnityWorker) {
         public AvatarCandidate { reasons = List.copyOf(reasons); }
@@ -252,6 +253,7 @@ public final class UnityAssetGraph {
                                                    List<Diagnostic> diagnostics, UnityYamlReader.Budget budget) throws IOException {
         var result = new ArrayList<AvatarCandidate>();
         var incomplete = new HashSet<String>();
+        var workerRequired = new HashSet<String>();
         var dependents = new HashMap<String, Set<String>>();
         var byPath = new HashMap<String, String>();
         entries.forEach((guid, asset) -> byPath.put(asset.entry().assetPath(), guid));
@@ -260,17 +262,23 @@ public final class UnityAssetGraph {
                 dependents.computeIfAbsent(reference.target().guid(), ignored -> new HashSet<>()).add(reference.source().guid());
             if (reference.resolution() == Resolution.MISSING_ASSET || reference.resolution() == Resolution.MISSING_OBJECT)
                 incomplete.add(reference.source().guid());
+            if (reference.resolution() == Resolution.DEFERRED_SUBASSET || reference.resolution() == Resolution.MISSING_ASSET
+                    || reference.resolution() == Resolution.MISSING_OBJECT)
+                workerRequired.add(reference.source().guid());
         }
         for (Diagnostic diagnostic : diagnostics) if (diagnostic.severity() == Severity.ERROR) {
             String guid = byPath.get(diagnostic.assetPath());
-            if (guid != null) incomplete.add(guid);
+            if (guid != null) { incomplete.add(guid); workerRequired.add(guid); }
         }
-        var pending = new ArrayDeque<>(incomplete);
-        while (!pending.isEmpty()) {
+        for (var entry : entries.entrySet()) {
             budget.check();
-            for (String guid : dependents.getOrDefault(pending.remove(), Set.of()))
-                if (incomplete.add(guid)) pending.add(guid);
+            Asset asset = entry.getValue();
+            if (asset.encoding() == Encoding.UNSUPPORTED_SERIALIZED || asset.encoding() == Encoding.INVALID_YAML
+                    || asset.objects().values().stream().anyMatch(object -> object.classId() == 1001 || object.stripped()))
+                workerRequired.add(entry.getKey());
         }
+        propagateDependents(incomplete, dependents, budget);
+        propagateDependents(workerRequired, dependents, budget);
         for (Asset asset : entries.values()) {
             budget.check();
             if (asset.kind() != Kind.PREFAB && asset.kind() != Kind.SCENE) continue;
@@ -319,14 +327,26 @@ public final class UnityAssetGraph {
                 if (animator) { score += 30; reasons.add("Animator"); }
                 if (root == 0) reasons.add("Effective Prefab instance requires Unity resolution");
                 if (unresolvedPrefab) reasons.add("Nested/variant or stripped Prefab instance");
+                boolean unresolvedDependencies = workerRequired.contains(asset.entry().guid().toLowerCase(Locale.ROOT));
+                if (unresolvedDependencies) reasons.add("Unresolved Unity objects or imported subasset dependencies");
                 if (asset.kind() == Kind.SCENE && !descriptor && !skinned) continue;
                 result.add(new AvatarCandidate(asset.entry().guid(), asset.entry().assetPath(), root, name, score, reasons,
                         !incomplete.contains(asset.entry().guid().toLowerCase(Locale.ROOT)) && asset.encoding() == Encoding.UNITY_YAML,
-                        root == 0 || unresolvedPrefab || asset.encoding() != Encoding.UNITY_YAML));
+                        root == 0 || unresolvedPrefab || unresolvedDependencies || asset.encoding() != Encoding.UNITY_YAML));
             }
         }
         result.sort(Comparator.comparingInt(AvatarCandidate::score).reversed().thenComparing(AvatarCandidate::assetPath).thenComparingLong(AvatarCandidate::rootFileId));
         return List.copyOf(result);
+    }
+
+    private static void propagateDependents(Set<String> affected, Map<String, Set<String>> dependents,
+                                            UnityYamlReader.Budget budget) throws IOException {
+        var pending = new ArrayDeque<>(affected);
+        while (!pending.isEmpty()) {
+            budget.check();
+            for (String guid : dependents.getOrDefault(pending.remove(), Set.of()))
+                if (affected.add(guid)) pending.add(guid);
+        }
     }
 
     private static void assignRoot(long gameObject, Set<Long> roots, Map<Long, Long> parents, Map<Long, Long> cache,

@@ -5,6 +5,13 @@ import cn.minerealms.rigworks.internal.apache.commons.compress.archivers.tar.Tar
 import cn.minerealms.rigworks.internal.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import cn.minerealms.rigworks.internal.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream;
 import com.google.gson.JsonParser;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Property;
+import org.apache.logging.log4j.core.layout.PatternLayout;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -17,6 +24,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -91,6 +99,35 @@ class UnityImportServiceTest {
         assertFalse(UnityImportService.busy());
         assertFalse(Files.exists(staging));
         assertNull(UnityImportService.inspectAsync(Optional::empty, staging, UnityImportOptions.defaults(), new AvatarImportControl()).get(5, TimeUnit.SECONDS));
+    }
+
+    @Test void failedInspectionLogsItsSelectedSourceAndOperationStage() throws Exception {
+        Path source = Files.writeString(temporary.resolve("broken-avatar.unitypackage"), "not a gzip archive");
+        var events = new CopyOnWriteArrayList<LogEvent>();
+        var appender = new AbstractAppender("unity-import-source-test", null, PatternLayout.createDefaultLayout(), true, Property.EMPTY_ARRAY) {
+            @Override public void append(LogEvent event) { events.add(event.toImmutable()); }
+        };
+        var logger = (Logger) LogManager.getLogger("rigworks.unity");
+        Level previous = logger.getLevel();
+        appender.start();
+        logger.addAppender(appender);
+        logger.setLevel(Level.WARN);
+        try {
+            var control = new AvatarImportControl();
+            var failure = assertThrows(java.util.concurrent.ExecutionException.class,
+                    () -> UnityImportService.inspectAsync(() -> Optional.of(source), temporary.resolve("stage"),
+                            UnityImportOptions.defaults(), control).get(5, TimeUnit.SECONDS));
+            assertEquals(AvatarImportControl.Stage.FAILED, control.progress().stage());
+            var event = events.stream().filter(value -> value.getMessage().getFormattedMessage().contains("Unity package inspection failed"))
+                    .findFirst().orElseThrow();
+            assertTrue(event.getMessage().getFormattedMessage().contains(source.toAbsolutePath().normalize().toString()));
+            assertTrue(event.getMessage().getFormattedMessage().contains("stage=READING"));
+            assertSame(failure.getCause(), event.getThrown());
+        } finally {
+            logger.removeAppender(appender);
+            logger.setLevel(previous);
+            appender.stop();
+        }
     }
 
     private Path fixture() throws IOException {
