@@ -1,0 +1,199 @@
+# Unity Avatar Import Plan
+
+Status: design proposal, 2026-11-30. No UnityPackage importer has been implemented.
+
+## Decision
+
+RigWorks can add import-time conversion of Unity/VRChat avatars into ordinary
+RigWorks assets. The existing engine can consume the resulting skeleton,
+skinning, Morphs and sampled clips. It cannot currently reconstruct a Unity
+Prefab, evaluate an Animator Controller or execute VRChat components.
+
+Use two cooperating import paths:
+
+1. A Java reader for archive inspection, dependency analysis and a documented
+   subset of static conversion.
+2. An optional Unity Editor worker for the effective Prefab hierarchy, imported
+   meshes, Humanoid animation and supported build-time transformations.
+
+The worker is a conversion tool. Reopening or playing a converted `.rig.zip`
+must not require Unity, a VRChat SDK, the original package or package scripts.
+Unity-specific code belongs in RigWorks. AssimpLoader should receive only
+reusable scene, material, animation and solver improvements.
+
+## Current Integration Points
+
+| Existing part | Reuse or required change |
+| --- | --- |
+| `character/importing/AvatarImportRegistry.java` | Add an archive import job rather than passing the entire package through `byte[]`; the current reader has a 256 MiB limit and materializes the complete input. |
+| `character/importing/AvatarImportHandler.java` | Preserve existing YSM/MMD handlers; provide a path-based preparation contract, progress and cancellation for archive handlers. |
+| `character/client/MmdAvatarInstaller.java` | Reuse the prepare/validate/publish/rollback pattern. Give each prepared import its own result instead of copying its singleton `pending` field. |
+| `character/core/CharacterProfile.java` | Emit humanoid roles, neutral/reference calibration, paired model/head orientation, action mapping and timing. |
+| Workbench asset/package storage | Publish normal assets and sidecars, then export the existing `.rig.zip` format. Import metadata is provenance, not a new playback mode. |
+| Existing Morph, IK, spring and rigid-body solvers | Translate supported semantic data with explicit approximation warnings. Avoid applying baked constraints twice. |
+
+Existing RigWorks output includes the model, textures, `profile.json`, optional
+Rig/physics/equipment definitions and ordinary behavior data. Keep Unity
+dependencies and conversion diagnostics separate from playback assets.
+
+## Archive And Resource Graph
+
+`.unitypackage` is a gzip-compressed TAR containing per-resource directories,
+usually `pathname`, `asset`, `asset.meta` and optional previews. It is distinct
+from VPM/UPM packages and from a built Unity AssetBundle. See the
+[avatar-tools format reference](https://andrewaltimit.github.io/avatar/reference/unitypackage.html).
+
+Use a maintained streaming TAR/GZIP library such as Apache Commons Compress;
+select its version against the project's Java/dependency constraints during
+implementation. Stage members by archive key because `pathname` may arrive
+after the asset. Store paths, hashes and metadata in the index, not texture/FBX
+payloads in heap memory.
+
+Index both resource files and serialized objects:
+
+- Resource identity: normalized GUID and original asset path.
+- Object identity: resource GUID plus signed 64-bit local fileID.
+- References: object identity, target identity, reference kind and source field.
+- Diagnostics: missing dependencies, unknown component types, duplicate GUIDs,
+  conflicting paths, unsupported encodings and unresolved object references.
+
+GUID locates a resource; fileID locates an object or subasset inside it. Keep
+local-only references distinct from external references. An FBX fileID may
+identify a mesh, material, Avatar or clip; resolving only its GUID is insufficient.
+
+Enforce configurable compressed/expanded/member/count budgets while streaming.
+Reject links, path traversal, absolute/drive/UNC paths, duplicate members and
+cross-platform case collisions. Preserve source Unicode names and original
+relative texture layout. A failed job owns and removes only its staging files.
+
+Use a bounded YAML parser and explicit Unity document/object handling. Unity
+YAML is not a general-purpose object-construction instruction. Binary Unity
+assets outside the supported static subset need the worker or a clear failure.
+
+## Effective Avatar Conversion
+
+Select a Prefab/root explicitly. A package can contain multiple avatars,
+accessories, sample scenes and dependencies. Selecting the first FBX is unsafe.
+
+| Source data | Conversion policy |
+| --- | --- |
+| Prefab hierarchy and overrides | Resolve selected hierarchy, renderer references, local transforms, enabled state and material overrides. Nested/variant Prefabs need effective-instance resolution. |
+| MeshRenderer / SkinnedMeshRenderer | Preserve mesh primitives, bind poses, bone order, weights and attachment transforms. Static props may remain rigid nodes. Merge only compatible primitives. |
+| Humanoid Avatar / ModelImporter | Prefer Unity's actual role mapping and reference pose; source names are a fallback. Calibrate arbitrary bone axes rather than assuming Minecraft arms-down. |
+| Coordinate system | Apply handedness, winding, normal/tangent and inverse-bind conversion consistently once. Normalize feet and optional height with uniform scale; default height can follow RigWorks' 1.85-block authoring convention. |
+| BlendShapes | Preserve names, vertex deltas, source neutral weights and sampled curves. Account for Unity weight units and multi-frame shapes; do not assume every shape is a single 0..100 target. |
+| Material / texture references | Read original material parameters and imported texture semantics. Map base color, alpha, normal, emission and supported PBR channels through adapters. Report unsupported shader effects and UV sets. |
+| Generic AnimationClip | Convert supported transform/Morph curves; bake constraints and imported settings when needed. |
+| Humanoid AnimationClip | Evaluate with a compatible Unity Avatar and sample the solved transforms. Muscle curves are not ordinary bone Euler channels. |
+| Avatar Descriptor | Convert supported blink, eye-look, viseme and expression metadata to ordinary RigWorks controls. Actual voice-driven lip sync needs an explicit runtime input provider. |
+| PhysBone / colliders | Convert supported chains/colliders to available solvers. Gravity, stiffness and damping are not interchangeable numeric parameters between engines. |
+
+Choose GLB as the first generated scene carrier because the current MMD path
+already publishes it, with ordinary sidecars for data the carrier cannot hold.
+FBX is also a possible future output, not a requirement for runtime support.
+
+Material adapters must distinguish Unity Standard/URP, lilToon, Poiyomi and
+unknown shaders. Copying HLSL or changing a material's shader name does not
+implement its lighting in Minecraft. Texture color space, packed channels,
+normal convention, tint, UV transform, transparency and render order all matter.
+Generic AssimpLoader material extensions should be introduced only for an
+identified missing capability.
+
+For clips, retain root-motion policy, looping and action timing separately from
+sampling. Start with configurable 30/60 Hz sampling, collapse constants and
+reduce keys within stated positional/angular/Morph tolerances. Player movement
+and attack clocks remain the authorities for synchronized actions.
+
+## Controllers, Physics And Scripts
+
+VRChat has layered controllers and built-in/custom parameters; extracting an
+animation list does not reproduce the avatar's behavior. Translate a bounded
+subset of transitions, masks, blend trees, parameters and expression toggles
+into RigWorks data. Expose customization through JSON and existing behavior /
+KubeJS hooks, using Java for shared evaluation and validation.
+
+Document separately the initial unsupported behavior: arbitrary C# callbacks,
+VRChat networking, tracking systems, shader animation, material swaps without
+a target binding, and unimplemented controller behaviors. Unsupported features
+must appear in a conversion report instead of silently becoming successful imports.
+
+PhysBones provide secondary motion plus interactions such as grabbing and
+posing. RigWorks can approximate supported hair/skirt chains; it does not
+currently promise the same interaction, stretch, squash or collision behavior.
+See the [official PhysBones documentation](https://creators.vrchat.com/common-components/physbones/).
+
+Unknown component data must remain discoverable in diagnostics even when the
+SDK type is missing. SDK/Modular Avatar/NDMF transformations require their real
+dependencies and an explicit worker build stage; silently dropping those
+components can produce a different avatar hierarchy.
+
+## Worker, Cache And Performance
+
+Support importing a user-selected object from an already open project as well
+as a dedicated conversion project. Never inject arbitrary downloaded scripts
+into the user's normal project. Archive inspection can run without executing
+C#; worker execution uses a dedicated workspace and known dependencies.
+
+VRChat's currently documented Editor is 2022.3.22f1. The open Unity 6.6 project
+is useful for local preview/extraction, but does not prove SDK/build compatibility.
+The installed `com.unity.pipeline` integration supports Unity 6; the 2022.3
+worker needs its own compatible Editor C# entry point or batch bridge.
+See [VRChat's current-version page](https://creators.vrchat.com/sdk/upgrade/current-unity-version/).
+
+Key caches by source contents, selected object, resolved dependency hashes,
+import settings, worker/converter versions and conversion options. Write a
+complete validated result in staging, then atomically publish it. Interrupted
+or cancelled imports retain the current avatar and never add a broken profile.
+
+Keep conversion off the render thread, bound concurrent jobs and stream large
+payloads. Do not perform archive scans, YAML parsing, Unity RPC or source
+conversion per frame. Deduplicate textures/materials by content and semantics;
+retain sparse Morph data and merge compatible draw primitives. Report actual
+mesh/submesh, material, texture-memory, bone and animation budgets before import.
+No new native dependency is needed for TAR/YAML inspection.
+
+## Implementation Order And Gates
+
+| Phase | Deliverable | Required gate |
+| --- | --- | --- |
+| P0 | Path-based import job; inspect/extract/analyze; GUID/fileID graph; dependency report and avatar selection | Synthetic malformed archives, ordered/unordered entries, missing SDK, collisions, bounded memory and cancellation; existing YSM/MMD unchanged. |
+| P1 | Static supported subset and Unity worker mesh/skeleton/material export into a small shared intermediate representation | Bind-pose vertex/bounds comparisons, stable node IDs, correct texture/subasset references and explicit missing-feature report. |
+| P2 | Humanoid mapping, source clips, Morph defaults and sampled animation | Numeric end-effector/pose checks at selected frames; no duplicate root transform, reversed knees, fixed closed eyes or feet below Y=0. |
+| P3 | Descriptor expressions, supported secondary physics and controller subset | Per-feature fixtures; unsupported behaviors remain visible; no baked/live constraint duplication. |
+| P4 | Workbench preview, per-model overrides, transactional installation and `.rig.zip` round trip | Reload the converted package without Unity or source package; error/cancel/reimport retains the last working avatar. |
+| P5 | Actual Minecraft validation and performance budget | Supported Forge/NeoForge clients, current AssimpLoader, Oculus, real player actions, equipment and first person; warm texture wait and Rosetta evidence. |
+
+Start P1/P2 with VoidLily and a small controlled Generic/Humanoid fixture.
+Add fixtures with a nested Prefab, accessory skeleton, nonzero Morph default,
+missing dependency and PhysBone chain before claiming general VRChat support.
+
+## Evidence From The Open VoidLily Project
+
+The live Unity 6000.6.11f1 Editor contains
+`Assets/VoidLily/VoidLilyScene.unity` and the `VoidLily_V3` root. Inspection found
+22 renderers and 35 distinct materials, mostly Hidden/lilToon shaders. Unity's
+Inspector shows missing script references and a missing GestureManager Prefab.
+These are concrete dependency gaps, not proof that the source geometry is bad.
+
+For the requested Unity-only preview, generated material copies use
+`Universal Render Pipeline/2D/Mesh2D-Lit-Default`; 27 have source main textures,
+and the other eight originally had no main texture. All 35 materials resolve to a
+supported shader, with no null material slots. Original materials remain intact.
+The saved scene restore point is
+`Assets/RigWorksPreview/VoidLily_20261130_153351/Before.unity`.
+This is a preview repair, not a RigWorks conversion. Use original material
+assets, not these simplified preview copies, as the conversion source.
+
+## Research Notes
+
+- [Unity 2022.3 serialized text format](https://docs.unity3d.com/2022.3/Documentation/Manual/FormatDescription.html): object IDs, class tags and references.
+- [Unity 2022.3 package export manual](https://docs.unity3d.com/2022.3/Documentation/Manual/AssetPackagesCreate.html): the UI includes an "Include all scripts" option. It is not an `IncludeAllScripts` enum member in the checked `ExportPackageOptions` API; do not conflate the UI and API.
+- [VRChat Animator parameters](https://creators.vrchat.com/avatars/animator-parameters/): source inputs and controller semantics need adaptation to Minecraft inputs.
+- [AssetRipper](https://github.com/AssetRipper/AssetRipper): useful reference for serialized Unity resources/project reconstruction, currently GPL-3.0; avoid treating its source as a drop-in dependency without a license decision.
+- [AssetStudio](https://github.com/Perfare/AssetStudio): useful reference for mesh/animation extraction from serialized assets and AssetBundles; MIT, with the original repository archived since 2023-01-21. It is not the primary reader for a source `.unitypackage`.
+- The referenced avatar-tools reader buffers its full archive. Reuse its format findings, not that memory strategy.
+
+Runtime validation of converted Unity assets remains unperformed because this
+document is a plan. The shader preview was inspected live and the Editor console
+remained at zero errors with 17 pre-existing warnings. No Minecraft client was
+launched for this analysis.
