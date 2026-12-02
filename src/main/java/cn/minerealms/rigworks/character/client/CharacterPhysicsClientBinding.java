@@ -24,7 +24,8 @@ final class CharacterPhysicsClientBinding {
     void update(AbstractClientPlayer player,float modelYaw) {
         var config=cn.minerealms.rigworks.RigWorksConfig.CLIENT;
         physics.setFrame(new Matrix4f().rotateY((float)Math.toRadians(modelYaw-player.yBodyRot)),player.getX(),player.getY(),player.getZ());
-        boolean world=AssimpLoaderConfig.getOrDefault(config.physicsWorldCollision::get,true);
+        boolean world=physics.definition().maxWorldBoxes()>0
+                && AssimpLoaderConfig.getOrDefault(config.physicsWorldCollision::get,true);
         int interval=AssimpLoaderConfig.getIntOrDefault(config.physicsSampleTicks,4);
         if(world && (sampledAt==null || !sampledAt.equals(player.blockPosition()) || player.tickCount>=nextSample)) {
             sampledAt=player.blockPosition();nextSample=player.tickCount+interval;

@@ -57,6 +57,27 @@ public final class UnityWorkerPackageCli {
         if (!Files.isRegularFile(model, LinkOption.NOFOLLOW_LINKS) || Files.size(model) > MAX_MODEL_BYTES)
             throw new IOException("Worker model is missing or exceeds 1 GiB: " + model);
         JsonObject metadata = readReport(report);
+        buildPrepared(source, output, (scene, resource, hash) -> {
+            var result = UnityWorkerAvatarAuthor.author(scene, metadata, resource, hash);
+            return new UnityAvatarAuthor.Result(result.visual(), result.provenance());
+        }, new cn.minerealms.rigworks.character.importing.AvatarImportControl());
+    }
+
+    @FunctionalInterface public interface Author {
+        UnityAvatarAuthor.Result author(cn.minerealms.assimploader.model.AssimpScene scene,
+                                        String modelResource, String modelHash) throws IOException;
+    }
+
+    /** Packages a converter-owned payload using the same round-trip validation as the Editor worker. */
+    public static void buildPrepared(Path source, Path output, Author author,
+                                      cn.minerealms.rigworks.character.importing.AvatarImportControl control) throws IOException {
+        source = source.toAbsolutePath().normalize(); output = output.toAbsolutePath().normalize();
+        if (output.startsWith(source)) throw new IOException("Avatar output must be outside its source payload directory");
+        if (!output.getFileName().toString().endsWith(".zip") || Files.exists(output, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Choose a new .rig.zip output file; existing files are retained");
+        Path model = source.resolve("model.glb");
+        if (!Files.isRegularFile(model, LinkOption.NOFOLLOW_LINKS) || Files.size(model) > MAX_MODEL_BYTES)
+            throw new IOException("Converted model is missing or exceeds 1 GiB: " + model);
         String modelHash = hash(model);
         Files.createDirectories(output.getParent());
         Path workspace = Files.createTempDirectory(output.getParent(), ".unity-avatar-");
@@ -67,11 +88,12 @@ public final class UnityWorkerPackageCli {
         try {
             // A private seed prevents unrelated adjacent JSON, SDK paths and inspection logs entering the package.
             Path seed = Files.createDirectory(workspace.resolve("source"));
-            Files.copy(model, seed.resolve("model.glb"));
-            if (!hash(seed.resolve("model.glb")).equals(modelHash)) throw new IOException("Worker model changed while copying");
+            copyPayload(source, seed, control);
+            if (!hash(seed.resolve("model.glb")).equals(modelHash)) throw new IOException("Converted model changed while copying");
+            control.checkCancelled();
             project = store.importAsset(seed.resolve("model.glb"));
             String modelResource = "rigworks:models/imported/unity/" + modelHash.substring(0, 24) + "/model.glb";
-            var authored = UnityWorkerAvatarAuthor.author(project.scene(), metadata, modelResource, modelHash);
+            var authored = author.author(project.scene(), modelResource, modelHash);
             var visual = authored.visual();
             UUID instance = UUID.randomUUID();
             String profileId = "rigworks:avatars/" + instance + "/profile.json";
@@ -90,6 +112,11 @@ public final class UnityWorkerPackageCli {
             if (visual.physics() != null) sidecars.put(base + "physics.json", bytes(visual.physics()));
             sidecars.put(base + "conversion.json", bytes(authored.provenance().toString()));
             store.exportZip(project, document, candidate, sidecars);
+            int meshCount = project.scene().getMeshes().size();
+            int clipCount = project.scene().getAnimations().size();
+            store.discardImported(project);
+            project = null;
+            control.checkCancelled();
             roundTrip = verifier.importZip(candidate);
             Path restored = WorkbenchProjectStore.resolvePortable(roundTrip.directory(), roundTrip.document().sourcePath());
             if (!modelHash.equals(hash(restored))) throw new IOException("Round-trip model SHA-256 differs");
@@ -99,20 +126,59 @@ public final class UnityWorkerPackageCli {
             for (var bone : restoredVisual.profile().humanoid().values())
                 if (roundTrip.scene().findNodeByName(bone.node()) == null)
                     throw new IOException("Round-trip humanoid node is missing: " + bone.node());
-            if (roundTrip.scene().getMeshes().size() != project.scene().getMeshes().size()
-                    || roundTrip.scene().getAnimations().size() != project.scene().getAnimations().size())
+            if (roundTrip.scene().getMeshes().size() != meshCount
+                    || roundTrip.scene().getAnimations().size() != clipCount)
                 throw new IOException("Round-trip scene inventory differs");
-            Files.move(candidate, output);
+            control.checkCancelled(); Files.move(candidate, output);
         } finally {
             if (roundTrip != null) verifier.discardImported(roundTrip);
             if (project != null) store.discardImported(project);
             Files.deleteIfExists(candidate);
-            Files.deleteIfExists(workspace.resolve("source/model.glb"));
-            Files.deleteIfExists(workspace.resolve("source"));
+            removeOwnedTree(workspace.resolve("source"));
             Files.deleteIfExists(workspace.resolve("projects"));
             Files.deleteIfExists(workspace.resolve("verify"));
             Files.deleteIfExists(workspace);
         }
+    }
+
+    private static void copyPayload(Path source, Path target,
+                                     cn.minerealms.rigworks.character.importing.AvatarImportControl control) throws IOException {
+        final long[] bytes = {0};
+        Files.walkFileTree(source, new java.nio.file.SimpleFileVisitor<>() {
+            @Override public java.nio.file.FileVisitResult preVisitDirectory(Path directory, java.nio.file.attribute.BasicFileAttributes attributes) throws IOException {
+                control.checkCancelled();
+                if (source.relativize(directory).getNameCount() > 16) throw new IOException("Converted payload directory depth exceeds 16");
+                if (!directory.equals(source)) Files.createDirectory(target.resolve(source.relativize(directory)));
+                return java.nio.file.FileVisitResult.CONTINUE;
+            }
+            @Override public java.nio.file.FileVisitResult visitFile(Path file, java.nio.file.attribute.BasicFileAttributes attributes) throws IOException {
+                control.checkCancelled();
+                if (!attributes.isRegularFile() || Files.isSymbolicLink(file)) throw new IOException("Converted payload contains a non-regular file");
+                String name = file.getFileName().toString().toLowerCase(java.util.Locale.ROOT);
+                if (!file.equals(source.resolve("model.glb")) && !name.endsWith(".png") && !name.endsWith(".jpg")
+                        && !name.endsWith(".jpeg") && !name.endsWith(".webp")) return java.nio.file.FileVisitResult.CONTINUE;
+                bytes[0] = Math.addExact(bytes[0], attributes.size());
+                if (bytes[0] > MAX_MODEL_BYTES) throw new IOException("Converted scene payload exceeds 1 GiB");
+                try (var input = Files.newInputStream(file); var output = Files.newOutputStream(target.resolve(source.relativize(file)), java.nio.file.StandardOpenOption.CREATE_NEW)) {
+                    byte[] buffer = new byte[65536];
+                    for (int count; (count = input.read(buffer)) != -1;) { control.checkCancelled(); output.write(buffer, 0, count); }
+                }
+                return java.nio.file.FileVisitResult.CONTINUE;
+            }
+        });
+    }
+
+    static void removeOwnedTree(Path root) throws IOException {
+        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return;
+        Files.walkFileTree(root, new java.nio.file.SimpleFileVisitor<>() {
+            @Override public java.nio.file.FileVisitResult visitFile(Path file, java.nio.file.attribute.BasicFileAttributes attributes) throws IOException {
+                Files.delete(file); return java.nio.file.FileVisitResult.CONTINUE;
+            }
+            @Override public java.nio.file.FileVisitResult postVisitDirectory(Path directory, IOException failure) throws IOException {
+                if (failure != null) throw failure;
+                Files.delete(directory); return java.nio.file.FileVisitResult.CONTINUE;
+            }
+        });
     }
 
     private static JsonObject readReport(Path file) throws IOException {

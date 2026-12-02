@@ -350,7 +350,7 @@ public final class LocalPlayerCharacter {
         var offset = world ? CharacterWorkbenchPose.renderOffset(binding.player) : net.minecraft.world.phys.Vec3.ZERO;
         float lift = binding.visualOptions.groundPlacement() && binding.player.onGround()
                 && !binding.player.isSwimming() && !binding.player.isSleeping()
-                ? CharacterGrounding.verticalLift(pose.getBounds(), model, offset.y) : 0;
+                ? CharacterGrounding.verticalLift(pose, binding.profile, model, offset.y) : 0;
         return new Matrix4f().translation((float) offset.x, (float) offset.y + lift, (float) offset.z).mul(model);
     }
     public static cn.minerealms.rigworks.RigWorksConfig.CharacterAnimationMode animationMode() {
@@ -361,9 +361,14 @@ public final class LocalPlayerCharacter {
         return AssimpLoaderConfig.getOrDefault(cn.minerealms.rigworks.RigWorksConfig.CLIENT.physicsEnabled::get, true);
     }
     public static void setAnimationMode(cn.minerealms.rigworks.RigWorksConfig.CharacterAnimationMode mode) {
+        java.util.Objects.requireNonNull(mode);
+        if (animationMode() == mode) return;
+        var previous = animationMode();
         if(!cn.minerealms.rigworks.RigWorksConfig.tryUpdate(
                 edit->edit.set(cn.minerealms.rigworks.RigWorksConfig.CLIENT.animationMode,mode)))return;
-        reload();
+        AssimpLoader.LOGGER.info("Character motion mode: profile={} {} -> {} driver={}", settings.profile(), previous, mode,
+                active != null && active.ysm != null ? "YSM asset actions" : mode);
+        reloadVisual();
     }
     public static void setPhysicsEnabled(boolean enabled) {
         if(!cn.minerealms.rigworks.RigWorksConfig.tryUpdate(

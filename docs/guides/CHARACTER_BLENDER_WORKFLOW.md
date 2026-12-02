@@ -67,6 +67,10 @@ Unknown versioned fields and unresolved bones fail with diagnostics.
 - FOLLOW bodies track animation and become dynamic when ragdoll is enabled.
   DYNAMIC bodies feed position/rotation back; HYBRID retains animated translation
   and feeds rotation back. Each avatar owns an isolated Bullet world.
+  ROTATION bodies attach to their parent joint while simulating bounded
+  rotation; descendants move with the simulated parent without stretching the
+  links. Unlinked bodies pivot at their animated bone origin. Optional `maxPoseAngle` caps the global rotation
+  change from animation in radians (default pi); active ragdolls are exempt.
 - A Spring Bone and a rigid body cannot both own the same bone. Springs in
   `physics.json` apply bounded spring forces to Bullet joints; contacts,
   constraints and integration are solved by Bullet.

@@ -17,7 +17,20 @@ public final class UnityMaterialAdapter {
     public enum Alpha { OPAQUE, MASK, BLEND }
     public record Color(float r, float g, float b, float a) {}
     public record Texture(Path path, String guid, float scaleX, float scaleY, float offsetX, float offsetY,
-                          int channel, boolean invert, boolean srgb) {}
+                          int channel, boolean invert, boolean srgb, float gain, float bias) {
+        public Texture(Path path, String guid, float scaleX, float scaleY, float offsetX, float offsetY,
+                       int channel, boolean invert, boolean srgb) {
+            this(path, guid, scaleX, scaleY, offsetX, offsetY, channel, invert, srgb, 1, 0);
+        }
+        public Texture {
+            java.util.Objects.requireNonNull(path); java.util.Objects.requireNonNull(guid);
+            if (channel < 0 || channel > 3 || !Float.isFinite(gain) || !Float.isFinite(bias))
+                throw new IllegalArgumentException("Invalid material texture channel conversion");
+        }
+        Texture remap(float gain, float bias) {
+            return new Texture(path, guid, scaleX, scaleY, offsetX, offsetY, channel, invert, srgb, gain, bias);
+        }
+    }
     public record Material(String name, Family family, Color baseColor, Color emission, float metallic,
                            float roughness, Alpha alpha, float cutoff, boolean doubleSided,
                            Map<String, Texture> textures, List<String> warnings) {
@@ -45,11 +58,13 @@ public final class UnityMaterialAdapter {
             if (family == Family.UNKNOWN) warnings.add("UNSUPPORTED_SHADER: " + shader + "; using saved base material inputs");
             if (family == Family.LILTOON || family == Family.POIYOMI)
                 warnings.add("APPROXIMATE_SHADER: " + family + "; toon, MatCap, outline and shader-specific effects require adapters");
-            boolean urp = family == Family.URP;
-            Color base = color(colors.get(urp ? "_BaseColor" : "_Color"), new Color(1, 1, 1, 1), false);
+            boolean urp = family == Family.URP || family == Family.UNKNOWN && environments.containsKey("_BaseMap");
+            Color base = color(colors.getOrDefault(urp ? "_BaseColor" : "_Color",
+                    colors.get(urp ? "_Color" : "_BaseColor")), new Color(1, 1, 1, 1), false);
             Color emission = color(colors.get("_EmissionColor"), new Color(0, 0, 0, 1), true);
             float metallic = unit(number(floats.get("_Metallic"), 0));
-            float smoothness = unit(number(floats.get(urp ? "_Smoothness" : "_Glossiness"), .5f));
+            float smoothness = unit(number(floats.getOrDefault(urp ? "_Smoothness" : "_Glossiness",
+                    floats.get(urp ? "_Glossiness" : "_Smoothness")), .5f));
             var textures = new LinkedHashMap<String, Texture>();
             texture(graph, environments, textures, "albedo", urp ? List.of("_BaseMap", "_MainTex") : List.of("_MainTex", "_BaseMap"), 0, false, true, warnings);
             texture(graph, environments, textures, "normal", List.of("_BumpMap"), 0, false, false, warnings);
@@ -57,16 +72,34 @@ public final class UnityMaterialAdapter {
             texture(graph, environments, textures, "roughness", List.of("_MetallicGlossMap"), 3, true, false, warnings);
             texture(graph, environments, textures, "occlusion", List.of("_OcclusionMap"), 1, false, false, warnings);
             texture(graph, environments, textures, "emissive", List.of("_EmissionMap"), 0, false, true, warnings);
+            if (number(floats.get("_SmoothnessTextureChannel"), 0) == 1) {
+                textures.remove("roughness");
+                texture(graph, environments, textures, "roughness", urp ? List.of("_BaseMap", "_MainTex") : List.of("_MainTex", "_BaseMap"),
+                        3, true, false, warnings);
+            }
+            float mapSmoothness = unit(number(floats.get(urp ? "_Smoothness" : "_GlossMapScale"), urp ? .5f : 1));
+            textures.computeIfPresent("roughness", (slot, texture) -> texture.remap(mapSmoothness, 1 - mapSmoothness));
+            float aoStrength = unit(number(floats.get("_OcclusionStrength"), 1));
+            textures.computeIfPresent("occlusion", (slot, texture) -> texture.remap(aoStrength, 1 - aoStrength));
+            if (textures.containsKey("normal") && number(floats.get("_BumpScale"), 1) != 1)
+                warnings.add("APPROXIMATE_NORMAL_STRENGTH: " + number(floats.get("_BumpScale"), 1) + "; unit strength used");
+            if ((family == Family.STANDARD || family == Family.URP) && fields.get("m_ValidKeywords") instanceof List<?> keywords
+                    && !keywords.contains("_EMISSION") && !String.valueOf(fields.getOrDefault("m_ShaderKeywords", "")).contains("_EMISSION")) {
+                emission = new Color(0, 0, 0, 1); textures.remove("emissive");
+            }
             boolean cutout = number(floats.get("_AlphaClip"), 0) > .5f;
             boolean blend = number(floats.get("_Surface"), 0) > .5f;
-            if (family == Family.STANDARD || family == Family.UNKNOWN) {
-                float mode = number(floats.get("_Mode"), 0); cutout |= mode == 1; blend |= mode == 2 || mode == 3;
-            }
+            float mode = number(floats.get("_Mode"), 0); cutout |= mode == 1; blend |= mode == 2 || mode == 3;
             if (family == Family.LILTOON) {
-                float mode = number(floats.get("_RenderingMode"), 0); cutout |= mode == 1; blend |= mode >= 2;
+                float renderingMode = number(floats.get("_RenderingMode"), 0); cutout |= renderingMode == 1; blend |= renderingMode >= 2;
+                cutout |= shader.toLowerCase(Locale.ROOT).contains("cutout");
+                blend |= shader.toLowerCase(Locale.ROOT).contains("transparent");
             }
             Object keywords = fields.get("m_ValidKeywords");
             if (keywords instanceof List<?> list) { cutout |= list.contains("_ALPHATEST_ON"); blend |= list.contains("_SURFACE_TYPE_TRANSPARENT"); }
+            var legacyKeywords = List.of(String.valueOf(fields.getOrDefault("m_ShaderKeywords", "")).trim().split("\\s+"));
+            cutout |= legacyKeywords.contains("_ALPHATEST_ON");
+            blend |= legacyKeywords.contains("_ALPHABLEND_ON") || legacyKeywords.contains("_ALPHAPREMULTIPLY_ON");
             Alpha alpha = cutout ? Alpha.MASK : blend ? Alpha.BLEND : Alpha.OPAQUE;
             return new Material(String.valueOf(fields.getOrDefault("m_Name", asset.entry().assetPath())), family,
                     base, emission, metallic, 1 - smoothness, alpha, unit(number(floats.get("_Cutoff"), .5f)),

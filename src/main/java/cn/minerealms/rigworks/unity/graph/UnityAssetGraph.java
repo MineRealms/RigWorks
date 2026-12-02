@@ -27,7 +27,7 @@ import java.util.function.BooleanSupplier;
 /** Immutable static inspection; resolving an asset does not imply its Unity subobjects were decoded. */
 public final class UnityAssetGraph {
     public enum Kind { PREFAB, SCENE, MODEL, MATERIAL, TEXTURE, ANIMATION, CONTROLLER, AVATAR_MASK, SCRIPT, ASSEMBLY, SHADER, SETTINGS, DIRECTORY, OTHER }
-    public enum Encoding { UNITY_YAML, SOURCE_OR_BINARY, UNSUPPORTED_SERIALIZED, INVALID_YAML }
+    public enum Encoding { UNITY_YAML, SOURCE_OR_BINARY, UNSUPPORTED_SERIALIZED, INVALID_YAML, DEFERRED_ANIMATION }
     public enum Resolution { NULL, LOCAL, EXTERNAL, BUILTIN, DEFERRED_SUBASSET, MISSING_ASSET, MISSING_OBJECT }
     public enum Severity { INFO, WARNING, ERROR }
 
@@ -78,6 +78,26 @@ public final class UnityAssetGraph {
     public List<Diagnostic> diagnostics() { return diagnostics; }
     public boolean hasErrors() { return diagnostics.stream().anyMatch(d -> d.severity() == Severity.ERROR); }
 
+    /** Animation libraries stay on disk during inspection; decode one bounded clip only when converting. */
+    public static List<UnityObject> readAnimation(Asset asset,BooleanSupplier cancelled) throws IOException {
+        if(asset.kind()!=Kind.ANIMATION||asset.encoding()!=Encoding.DEFERRED_ANIMATION)
+            return List.copyOf(asset.objects().values());
+        var limits=new Limits(1024*1024,1024*1024,32,64,100_000,50_000,1000);
+        var budget=new UnityYamlReader.Budget(limits,cancelled);
+        var objects=new LinkedHashMap<Long,UnityObject>();
+        for(var doc:UnityYamlReader.documents(asset.entry().assetPath(),UnityYamlReader.read(asset.entry().asset(),budget),budget)) {
+            if(objects.putIfAbsent(doc.fileId(),new UnityObject(doc.classId(),doc.fileId(),doc.stripped(),doc.type(),doc.fields()))!=null)
+                throw new IOException("Duplicate Unity animation fileID "+doc.fileId()+" in "+asset.entry().assetPath());
+        }
+        return List.copyOf(objects.values());
+    }
+
+    static UnityAssetGraph modelProjection(UnityAssetGraph source, Asset prefab, AvatarCandidate selected) {
+        var entries = new LinkedHashMap<>(source.entries()); entries.put(prefab.entry().guid(), prefab);
+        // This is a converter input view, not a new inspection report or dependency-completeness claim.
+        return new UnityAssetGraph(entries, List.of(), List.of(selected), List.of());
+    }
+
     public static UnityAssetGraph analyze(UnityPackageArchive archive, BooleanSupplier cancelled) throws IOException {
         Objects.requireNonNull(archive);
         return analyze(archive.byGuid(), Limits.defaults(), cancelled);
@@ -105,10 +125,16 @@ public final class UnityAssetGraph {
                 if (entry.meta() != null) metadata = UnityYamlReader.metadata(entry.assetPath() + ".meta", UnityYamlReader.read(entry.meta(), budget), budget);
                 if (entry.asset() != null && serialized(kind)) {
                     if (yamlPrefix(entry)) {
-                        encoding = Encoding.UNITY_YAML;
-                        for (var doc : UnityYamlReader.documents(entry.assetPath(), UnityYamlReader.read(entry.asset(), budget), budget)) {
-                            if (objects.putIfAbsent(doc.fileId(), new UnityObject(doc.classId(), doc.fileId(), doc.stripped(), doc.type(), doc.fields())) != null)
-                                throw new IOException("Duplicate Unity object fileID " + doc.fileId() + " in " + entry.assetPath());
+                        if(kind==Kind.ANIMATION) {
+                            encoding=Encoding.DEFERRED_ANIMATION;
+                            diagnostic(diagnostics,limits,Severity.INFO,"DEFERRED_ANIMATION",entry.assetPath(),0,"",
+                                    "Animation payload is read on conversion with a separate bounded budget; its references are not yet inspected");
+                        } else {
+                            encoding = Encoding.UNITY_YAML;
+                            for (var doc : UnityYamlReader.documents(entry.assetPath(), UnityYamlReader.read(entry.asset(), budget), budget)) {
+                                if (objects.putIfAbsent(doc.fileId(), new UnityObject(doc.classId(), doc.fileId(), doc.stripped(), doc.type(), doc.fields())) != null)
+                                    throw new IOException("Duplicate Unity object fileID " + doc.fileId() + " in " + entry.assetPath());
+                            }
                         }
                     } else {
                         encoding = Encoding.UNSUPPORTED_SERIALIZED;
@@ -273,7 +299,7 @@ public final class UnityAssetGraph {
         for (var entry : entries.entrySet()) {
             budget.check();
             Asset asset = entry.getValue();
-            if (asset.encoding() == Encoding.UNSUPPORTED_SERIALIZED || asset.encoding() == Encoding.INVALID_YAML
+            if (asset.encoding() == Encoding.UNSUPPORTED_SERIALIZED || asset.encoding() == Encoding.INVALID_YAML || asset.encoding()==Encoding.DEFERRED_ANIMATION
                     || asset.objects().values().stream().anyMatch(object -> object.classId() == 1001 || object.stripped()))
                 workerRequired.add(entry.getKey());
         }

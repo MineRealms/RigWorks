@@ -59,6 +59,18 @@ if (configuredEngineJar != null) {
 } else {
     def engineClassesDir = new File(engineBuildDir, 'classes/java/main')
     def engineResourcesDir = new File(engineBuildDir, 'resources/main')
+    // A running JVM may load inner classes minutes later; never replace its engine JAR.
+    def engineDigest = java.security.MessageDigest.getInstance('SHA-256')
+    engineDigest.update((engineNode + System.getProperty('java.runtime.version')).getBytes('UTF-8'))
+    engineBuildInputs.files.sort { a, b -> a.absolutePath <=> b.absolutePath }.each { input ->
+        engineDigest.update(engineProjectDir.toPath().relativize(input.toPath()).toString().getBytes('UTF-8'))
+        input.withInputStream { stream ->
+            byte[] buffer = new byte[16384]
+            int count
+            while ((count = stream.read(buffer)) != -1) engineDigest.update(buffer, 0, count)
+        }
+    }
+    def engineDevName = "assimploader-dev-${engineDigest.digest().encodeHex().toString()}.jar"
     def prepareEngine = tasks.register('prepareAssimpLoader', Exec) {
         group = 'build'
         description = 'Compiles the matching engine node in its independent Gradle build.'
@@ -80,11 +92,12 @@ if (configuredEngineJar != null) {
         from(new File(engineBuildDir, 'classes/java/integrationTest')) {
             include 'cn/minerealms/assimploader/client/ShaderParameterGpuChecks*.class'
         }
-        archiveFileName = 'assimploader-dev.jar'
+        archiveFileName = engineDevName
         duplicatesStrategy = DuplicatesStrategy.EXCLUDE
         dependsOn prepareEngine
+        onlyIf { !archiveFile.get().asFile.exists() }
     }
-    assimpLoaderJar = layout.buildDirectory.file('libs/assimploader-dev.jar').get().asFile
+    assimpLoaderJar = layout.buildDirectory.file("libs/${engineDevName}").get().asFile
     // The jar is a plain file dependency, so the tasks that resolve it must wait for it.
     tasks.withType(JavaCompile).configureEach { dependsOn assimpLoaderDevJar }
 }
@@ -578,6 +591,24 @@ tasks.register('unityPackageAvatar', JavaExec) {
     }
 }
 
+tasks.register('unityConvert', JavaExec) {
+    group = 'rigworks'
+    description = 'Converts a supported Unity source avatar into an ordinary RigWorks package without Unity Editor.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath + configurations.additionalRuntimeClasspath + files(unityImportLibrariesJar)
+    mainClass = 'cn.minerealms.rigworks.unity.importing.UnityConvertCli'
+    maxHeapSize = '768m'
+    doFirst {
+        if (!project.hasProperty('unityPackage') || !project.hasProperty('unityAvatarOutput'))
+            throw new GradleException('unityConvert requires -PunityPackage=<file> and -PunityAvatarOutput=<new ZIP>')
+        args '--package', rootProject.file(project.property('unityPackage')).absolutePath,
+                '--output', rootProject.file(project.property('unityAvatarOutput')).absolutePath
+        ['unityCandidate': '--candidate', 'unityHeight': '--height', 'unityYamlNodes': '--yaml-nodes', 'unityMode': '--mode'].each { property, flag ->
+            if (project.hasProperty(property)) args flag, project.property(property).toString()
+        }
+    }
+}
+
 // Process the non-main source sets with the same Stonecutter target rules as production sources.
 stonecutter.tasks.configureSource(sourceSets.integration)
 stonecutter.tasks.configureSource(sourceSets.test)
@@ -828,6 +859,12 @@ tasks.withType(JavaCompile).configureEach {
 }
 tasks.withType(Test).configureEach {
     useJUnitPlatform()
+    if (providers.environmentVariable('RIGWORKS_UNITY_SOURCE_PROJECT').isPresent()
+            || providers.environmentVariable('RIGWORKS_PHYSICS_PACKAGE').isPresent()) {
+        // Real source avatars retain dense Morph streams; match the source-conversion CLI budget.
+        maxHeapSize = '768m'
+        outputs.upToDateWhen { false }
+    }
     if (project.hasProperty('clientYsmAsset')) {
         systemProperty 'rigworks.ysm.asset', rootProject.file(project.property('clientYsmAsset')).absolutePath
     }

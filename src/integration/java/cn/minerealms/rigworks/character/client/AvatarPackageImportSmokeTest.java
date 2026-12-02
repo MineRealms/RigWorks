@@ -55,7 +55,19 @@ public final class AvatarPackageImportSmokeTest {
     private static cn.minerealms.rigworks.character.core.CharacterVisualConfig importedVisual;
     private static boolean importedScriptsIncluded;
     private static cn.minerealms.rigworks.RigWorksConfig.CharacterAnimationMode expectedMotionMode;
-    private static boolean externalImportStarted;
+    private static int motionModeIndex;
+    private static long modeRenderBaseline;
+    private static final Map<String,Long> modeRenders=new LinkedHashMap<>();
+    private static final java.util.ArrayList<Integer> movingFps=new java.util.ArrayList<>();
+    private static net.minecraft.world.phys.Vec3 movementStart;
+    private static double movementDistance;
+    private static Map<String,org.joml.Matrix4f> secondaryStart=Map.of();
+    private static float secondaryDelta;
+    private static float secondaryAnchorError,groundLiftMaximum;
+    private static int movementPhase=-1;
+    private static long movementPausedAt;
+    private static boolean debugProbe;
+    private static boolean priorDebugEnabled,priorCollision,priorWorldCollision;
     private AvatarPackageImportSmokeTest(){}
 
     @SubscribeEvent public static void tick(TickEvent.ClientTickEvent event){
@@ -229,20 +241,22 @@ public final class AvatarPackageImportSmokeTest {
             if(mc.screen!=null)return;
             mc.options.pauseOnLostFocus=false;
             RigWorksWorkbenchExtension.register();
-            LookDevNavigation.open(LookDevNavigation.EDIT);editor=(ModelWorkbenchScreen)mc.screen;
             archive=Path.of(EXTERNAL_ASSET);
-            externalImportStarted=false;advance();return;
+            // Keep the actual project scan pending so the initial-import race is deterministic.
+            var gate=new java.util.concurrent.CountDownLatch(1);
+            var ioField=ModelWorkbenchScreen.class.getDeclaredField("IO");ioField.setAccessible(true);
+            var workbenchIo=(java.util.concurrent.Executor)ioField.get(null);
+            workbenchIo.execute(()->{try{gate.await();}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}});
+            try {
+                LookDevNavigation.open(LookDevNavigation.EDIT);editor=(ModelWorkbenchScreen)mc.screen;
+                require(editor.busy(),"The initial Workbench project scan was not pending");
+                RESULT.put("importRequestedWhileWorkbenchBusy",true);
+                editor.importPath(archive,"rigworks");
+            } finally { gate.countDown(); }
+            advance();return;
         }
         if(System.currentTimeMillis()-changed<500)return;
         if(stage==1) {
-            if(editor==null)return;
-            if(!externalImportStarted) {
-                if(editor.busy())return;
-                externalImportStarted=true;
-                editor.importPath(archive,"rigworks");
-                changed=System.currentTimeMillis();
-                return;
-            }
             if(!title(mc,"Import avatar"))return;
             click(mc.screen,"Create an independent copy");advance();return;
         }
@@ -318,15 +332,51 @@ public final class AvatarPackageImportSmokeTest {
             RESULT.put("importedModelPreviewRendered",true);advance();return;
         }
         if(stage==7) {
-            RESULT.put("screenshotCapture","Rosetta clientdebug ACTION required");mc.setScreen(null);advance();return;
+            RESULT.put("screenshotCapture","Rosetta clientdebug ACTION required");
+            mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_FRONT);
+            mc.player.setXRot(0);mc.player.xRotO=0;
+            mc.setScreen(null);advance();return;
         }
         if(stage==8) {
-            if(System.currentTimeMillis()-changed<10_000)return;
+            if(mc.screen==null)validateSecondaryPose();
+            if(System.currentTimeMillis()-changed>10_000 && !RESULT.containsKey("shaderCacheInitial")) {
+                var cache=cn.minerealms.assimploader.rendering.OculusEntityBufferCache.poseStatistics();
+                String availability=cn.minerealms.assimploader.compat.OculusEntityDrawBridge.availabilityReason();
+                RESULT.put("shaderCacheInitial",cache.toString());
+                RESULT.put("shaderBridgeAvailability",availability);
+                AssimpLoader.LOGGER.info("[AvatarPackageImport] Shader cache={} availability={}",cache,availability);
+            }
+            if(System.currentTimeMillis()-changed<60_000)return;
+            if(cn.minerealms.assimploader.compat.OculusCompat.isShadersActive()) {
+                var gpu=cn.minerealms.assimploader.rendering.OculusEntityBufferCache.gpuPoseStatistics();
+                RESULT.put("shaderGpuPose",gpu.toString());
+                RESULT.put("shaderPoseCache",cn.minerealms.assimploader.rendering.OculusEntityBufferCache.poseStatistics().toString());
+                if(Boolean.getBoolean("avatarpackagetest.requireGpu"))
+                    require(gpu.buffers()>0 && gpu.dispatches()>0 && !gpu.failed(),"GPU shader deformation was not used: "+gpu);
+            }
+            if(importedVisual.physics()!=null && importedVisual.options().physics()) {
+                var physics=LocalPlayerCharacter.currentPhysics();
+                require(physics!=null && physics.statistics().totalSubsteps()>0,"Secondary physics did not advance");
+                RESULT.put("secondaryPhysics",physics.statistics().toString());
+            }
+            if(Boolean.getBoolean("avatarpackagetest.requireGpu")) verifyGpuGeometry();
             var diagnostic=LocalPlayerCharacter.diagnostics();
             require(diagnostic.status()==LocalPlayerCharacter.Status.READY&&diagnostic.failure().isEmpty(),diagnostic.toString());
             require(importedProfile.equals(diagnostic.activeProfile()),"The active avatar reverted to a previous copy");
             requireAppliedVisual("The settled avatar lost its configuration");
             require(LocalPlayerCharacter.animationMode()==expectedMotionMode,"The selected motion mode changed after reselecting the avatar");
+            var scene=LocalPlayerCharacter.currentAnimation().getScene();
+            var used=scene.getMeshes().stream().map(mesh->cn.minerealms.assimploader.render.ModelTextureCache.material(scene,mesh))
+                    .filter(java.util.Objects::nonNull).distinct().toList();
+            var textures=used.stream().map(material->cn.minerealms.assimploader.render.ModelTextureCache.status(scene,material)).toList();
+            require(textures.stream().noneMatch(cn.minerealms.assimploader.render.ModelTextureCache.TextureStatus::failed),
+                    "F5 material preparation failed: "+textures);
+            if(textures.stream().anyMatch(texture->!texture.ready())) {
+                require(System.currentTimeMillis()-changed<120_000,"F5 material preparation timed out: "+textures);return;
+            }
+            require(diagnostic.renderedPasses()>0,"The avatar never rendered in F5");
+            RESULT.put("f5MaterialsReady",textures.size());RESULT.put("f5SustainedSeconds",60);
+            RESULT.put("heapUsedMiB",(Runtime.getRuntime().totalMemory()-Runtime.getRuntime().freeMemory())/1024/1024);
             var behavior=CharacterAvatarBehavior.diagnostics(mc.player.getUUID());
             if(importedScriptsIncluded) {
                 require(repository().forInstance(RigWorksWorkbenchExtension.instanceId(context())).isPresent(),"Imported behavior source bundle disappeared");
@@ -335,7 +385,132 @@ public final class AvatarPackageImportSmokeTest {
             }
             RESULT.put("liveDiagnostics",diagnostic);RESULT.put("liveBehavior",behavior);
             RESULT.put("animationMode",LocalPlayerCharacter.animationMode().name());
-            RESULT.put("settledInWorld",true);finish(mc,null);
+            RESULT.put("settledInWorld",true);
+            if(LocalPlayerCharacter.currentYsmRuntime()!=null) {
+                RESULT.put("animationDriver","YSM asset actions");finish(mc,null);return;
+            }
+            motionModeIndex=0;modeRenderBaseline=diagnostic.renderedPasses();
+            LocalPlayerCharacter.setAnimationMode(cn.minerealms.rigworks.RigWorksConfig.CharacterAnimationMode.values()[0]);
+            advance();return;
+        }
+        if(stage==9) {
+            var diagnostic=LocalPlayerCharacter.diagnostics();
+            require(diagnostic.status()!=LocalPlayerCharacter.Status.FAILED,diagnostic.toString());
+            if(diagnostic.status()!=LocalPlayerCharacter.Status.READY||System.currentTimeMillis()-changed<2000)return;
+            require(diagnostic.renderedPasses()>modeRenderBaseline,"Selected animation mode stopped drawing: "+LocalPlayerCharacter.animationMode());
+            modeRenders.put(LocalPlayerCharacter.animationMode().name(),diagnostic.renderedPasses()-modeRenderBaseline);
+            var modes=cn.minerealms.rigworks.RigWorksConfig.CharacterAnimationMode.values();
+            if(++motionModeIndex<modes.length) {
+                modeRenderBaseline=diagnostic.renderedPasses();LocalPlayerCharacter.setAnimationMode(modes[motionModeIndex]);
+                changed=System.currentTimeMillis();return;
+            }
+            RESULT.put("nonYsmMotionModesRendered",modeRenders);
+            LocalPlayerCharacter.setAnimationMode(expectedMotionMode);advance();return;
+        }
+        if(stage==10) {
+            var diagnostic=LocalPlayerCharacter.diagnostics();
+            require(diagnostic.status()!=LocalPlayerCharacter.Status.FAILED,diagnostic.toString());
+            if(diagnostic.status()!=LocalPlayerCharacter.Status.READY||System.currentTimeMillis()-changed<10_000)return;
+            RESULT.put("finalDiagnostics",diagnostic);
+            if(!Boolean.getBoolean("avatarpackagetest.movement")){finish(mc,null);return;}
+            movementStart=mc.player.position();movementDistance=0;
+            var physics=LocalPlayerCharacter.currentPhysics();
+            if(physics!=null) {
+                var locals=LocalPlayerCharacter.currentAnimation().getPoseSnapshot().copyLocalTransforms();
+                validateSecondaryPose();
+                var initial=new LinkedHashMap<String,org.joml.Matrix4f>();
+                for(var body:physics.definition().bodies())
+                    if(body.mode()!=cn.minerealms.assimploader.character.physics.CharacterPhysicsDefinition.Mode.FOLLOW)
+                        initial.put(body.bone(),locals.get(body.bone()));
+                secondaryStart=initial;
+            }
+            mc.options.keyUp.setDown(true);advance();return;
+        }
+        if(stage==11) {
+            if(mc.screen!=null){if(movementPausedAt==0)movementPausedAt=System.currentTimeMillis();releaseMovement(mc);return;}
+            if(movementPausedAt!=0){changed+=System.currentTimeMillis()-movementPausedAt;movementPausedAt=0;}
+            long elapsed=System.currentTimeMillis()-changed;
+            if(elapsed<16_000) {
+                validateSecondaryPose();
+                int phase=(int)(elapsed/2000);
+                boolean forward=(elapsed/2000)%2==0;
+                mc.options.keyUp.setDown(phase<4&&forward);mc.options.keyDown.setDown(phase<4&&!forward);
+                if(phase>=4&&movementPhase!=phase)mc.player.setYRot(mc.player.getYRot()+150);
+                movementPhase=phase;
+                mc.options.keyJump.setDown(phase>=4&&elapsed%2000<900);
+                movementDistance=Math.max(movementDistance,mc.player.position().distanceTo(movementStart));
+                if(mc.player.tickCount%10==0)movingFps.add(mc.getFps());
+                var locals=LocalPlayerCharacter.currentAnimation().getPoseSnapshot().copyLocalTransforms();
+                for(var entry:secondaryStart.entrySet()) {
+                    var now=locals.get(entry.getKey());
+                    float[] before=entry.getValue().get(new float[16]),after=now.get(new float[16]);
+                    for(int i=0;i<16;i++)secondaryDelta=Math.max(secondaryDelta,Math.abs(after[i]-before[i]));
+                }
+                return;
+            }
+            releaseMovement(mc);
+            require(movementDistance>.5,"Movement input did not move the player");
+            require(movementPhase>=7,"Jump/turn phases were not exercised");
+            movingFps.sort(Integer::compareTo);
+            RESULT.put("movementMaxDistance",movementDistance);
+            RESULT.put("jumpAndRapidTurnExercised",movementPhase>=7);
+            RESULT.put("movementShaderActive",cn.minerealms.assimploader.compat.OculusCompat.isShadersActive());
+            RESULT.put("movementF3FpsSamples",movingFps);
+            RESULT.put("movementF3FpsMedian",movingFps.isEmpty()?0:movingFps.get(movingFps.size()/2));
+            RESULT.put("secondaryLocalMatrixMaxChange",secondaryDelta);
+            RESULT.put("secondaryJointAnchorMaxError",secondaryAnchorError);
+            RESULT.put("groundLiftMaximum",groundLiftMaximum);
+            if(!secondaryStart.isEmpty())require(secondaryDelta>1e-5,"Secondary bones did not change while moving");
+            if(LocalPlayerCharacter.currentPhysics()!=null) {
+                var debug=cn.minerealms.assimploader.config.AssimpLoaderConfig.CLIENT.debugView;
+                priorDebugEnabled=debug.enabled.get();priorCollision=debug.collision.get();priorWorldCollision=debug.worldCollision.get();
+                debugProbe=true;debug.enabled.set(true);debug.collision.set(true);debug.worldCollision.set(true);
+                advance();return;
+            }
+            finish(mc,null);
+        }
+        if(stage==12&&System.currentTimeMillis()-changed>=3000) {
+            RESULT.put("physicsDebugSurvivedSeconds",3);restoreDebug();finish(mc,null);
+        }
+    }
+    private static void restoreDebug() {
+        if(!debugProbe)return;debugProbe=false;
+        var debug=cn.minerealms.assimploader.config.AssimpLoaderConfig.CLIENT.debugView;
+        debug.enabled.set(priorDebugEnabled);debug.collision.set(priorCollision);debug.worldCollision.set(priorWorldCollision);
+    }
+    private static void releaseMovement(Minecraft mc) {mc.options.keyUp.setDown(false);mc.options.keyDown.setDown(false);mc.options.keyJump.setDown(false);}
+    private static void validateSecondaryPose() {
+        var physics=LocalPlayerCharacter.currentPhysics();if(physics==null)return;
+        float scale=(float)importedVisual.profile().scale();
+        for(var joint:physics.definition().joints()) {
+            var aFrame=joint.frameA();aFrame.setTranslation(aFrame.getTranslation(new org.joml.Vector3f()).mul(scale));
+            var bFrame=joint.frameB();bFrame.setTranslation(bFrame.getTranslation(new org.joml.Vector3f()).mul(scale));
+            var a=physics.bodyTransform(joint.bodyA()).mul(aFrame).getTranslation(new org.joml.Vector3f());
+            var b=physics.bodyTransform(joint.bodyB()).mul(bFrame).getTranslation(new org.joml.Vector3f());
+            float error=a.distance(b);secondaryAnchorError=Math.max(secondaryAnchorError,error);
+            require(Float.isFinite(error)&&error<.08f,"Secondary joint detached: "+joint.id()+" gap="+error);
+        }
+        var pose=LocalPlayerCharacter.currentAnimation().getPoseSnapshot();
+        var bounds=pose.getBounds();
+        require(bounds.getXsize()<5&&bounds.getYsize()<5&&bounds.getZsize()<5,"Avatar pose escaped its expected bounds: "+bounds);
+        float lift=CharacterGrounding.verticalLift(pose,importedVisual.profile(),new org.joml.Matrix4f().scaling(scale),0);
+        groundLiftMaximum=Math.max(groundLiftMaximum,lift);
+        require(lift<.5f,"Ground placement moved the avatar out of view: "+lift);
+    }
+    private static void verifyGpuGeometry() throws java.io.IOException {
+        var animation=LocalPlayerCharacter.currentAnimation();var pose=animation.getPoseSnapshot();
+        var mesh=animation.getScene().getMeshes().stream().filter(cn.minerealms.assimploader.model.AssimpMesh::hasBones)
+                .max(java.util.Comparator.comparingInt(value->value.getMorphTargets().size())).orElseThrow();
+        try(var gpu=new cn.minerealms.assimploader.rendering.ComputeSkinning(mesh)) {
+            gpu.deform(pose);var actual=gpu.readback();
+            var expected=cn.minerealms.assimploader.rendering.CpuSkinning.geometry(pose,mesh);
+            float maximum=0;
+            for(int i=0;i<expected.positions().length;i++) {
+                require(Float.isFinite(actual.positions()[i]),"GPU emitted a non-finite position");
+                maximum=Math.max(maximum,Math.abs(actual.positions()[i]-expected.positions()[i]));
+            }
+            RESULT.put("gpuCpuMaxPositionError",maximum);RESULT.put("gpuComparedMorphTargets",mesh.getMorphTargets().size());
+            require(maximum<.002f,"GPU/CPU skinning mismatch: "+maximum);
         }
     }
     private static void requireAppliedVisual(String message)throws java.io.IOException {
@@ -369,6 +544,8 @@ public final class AvatarPackageImportSmokeTest {
     private static void screenshot(Minecraft mc,String name){Screenshot.grab(mc.gameDirectory,name,mc.getMainRenderTarget(),message->{});}
     private static void advance(){stage++;changed=System.currentTimeMillis();AssimpLoader.LOGGER.info("[AvatarPackageAcceptance] stage {}",stage);}
     private static void finish(Minecraft mc,Throwable error){
+        restoreDebug();
+        releaseMovement(mc);
         done=true;RESULT.put("passed",error==null);RESULT.put("failure",error==null?"":error.toString());RESULT.put("stage",stage);RESULT.put("clientLeftOpen",true);
         try{Files.writeString(mc.gameDirectory.toPath().resolve("avatar-package-import-result.json"),new GsonBuilder().setPrettyPrinting().create().toJson(RESULT));}
         catch(Exception failure){AssimpLoader.LOGGER.error("Cannot write avatar import result",failure);}

@@ -1,9 +1,9 @@
 # Unity Avatar Import Plan
 
-Status: implementation in progress, 2026-12-01. P0 inspection is implemented on
-both supported game nodes. The optional worker has run in the open Unity
-project, and a normalized VoidLily preview avatar ZIP has passed an offline
-round trip. Live avatar acceptance and complete semantic conversion are pending.
+Status: source conversion implemented; secondary motion acceptance under revision,
+2026-12-02. Archive inspection, effective text Prefabs, FBX identities and the
+source-to-Workbench handoff are implemented. See the dated runtime audit for
+the exact tested artifacts and the remaining cross-loader/shader gates.
 
 Usage: [Unity import guide](../guides/UNITY_IMPORT.md). Evidence:
 [2026-12-01 validation](UNITY_IMPORT_VALIDATION_2026-12-01.md).
@@ -12,15 +12,16 @@ Usage: [Unity import guide](../guides/UNITY_IMPORT.md). Evidence:
 
 RigWorks can add import-time conversion of Unity/VRChat avatars into ordinary
 RigWorks assets. The existing engine can consume the resulting skeleton,
-skinning, Morphs and sampled clips. It cannot currently reconstruct a Unity
-Prefab, evaluate an Animator Controller or execute VRChat components.
+skinning, Morphs and sampled clips. The source converter reconstructs a bounded
+subset of text Prefabs; Animator Controllers and VRChat components are not
+executed.
 
 Use two cooperating import paths:
 
-1. A Java reader for archive inspection, dependency analysis and a documented
-   subset of static conversion.
-2. An optional Unity Editor worker for the effective Prefab hierarchy, imported
-   meshes, Humanoid animation and supported build-time transformations.
+1. The primary in-game path uses Java for archive/dependency/Prefab/material
+   semantics and existing native Assimp for FBX. It emits ordinary assets once.
+2. An optional Unity Editor worker remains a development oracle and exporter
+   for solved Humanoid animation and supported build-time transformations.
 
 The worker is a conversion tool. Reopening or playing a converted `.rig.zip`
 must not require Unity, a VRChat SDK, the original package or package scripts.
@@ -174,34 +175,68 @@ No new native dependency is needed for TAR/YAML inspection.
 - P0: implemented. The LookDev page provides candidate selection, diagnostics,
   asset lists, report export and cancellation. The CLI also performs explicit
   extraction. Synthetic malformed-input and import-lifecycle tests pass on
-  Forge 1.20.1 and NeoForge 1.21.1. The UI has compiled but has not been checked
-  visually in Minecraft.
+  Forge 1.20.1 and NeoForge 1.21.1. The source-to-Workbench handoff was exercised
+  in the NeoForge client, including import queued during its initial scan.
 - P1: worker prototype tested with controlled meshes and VoidLily. Geometry,
   bind poses, compacted skin slots, stable names, supported materials and Morph
   defaults export through pinned UnityGLTF 2.25.1. The report preserves source
-  shader and Humanoid metadata. Java-only effective Prefab conversion is not
-  implemented.
-- P2: Humanoid mapping, Morph defaults and optional 30/60 Hz Transform/Morph and
-  solved Humanoid clips are implemented and tested with controlled fixtures.
-  VoidLily exports 13 expression/shape clips; 14 visibility-only clips are
-  diagnosed as unsupported. A neutral 1.85-unit height/feet normalization option
-  is available. A separate Java author derives arms-down corrections and
-  head-local forward from actual skin bind matrices for complete 21-role worker
-  exports. VoidLily also passed 12 offline DEFAULT input scenarios. Source local
-  quaternions are never treated as calibration results; contact/render quality
-  and live player-action behavior remain separate gates.
-- P3: not implemented. Controllers, expression behavior, PhysBones and unknown
-  source components receive explicit diagnostics.
+  shader and Humanoid metadata. Source conversion now has recursive effective
+  Prefabs, variants, stripped aliases, array/property overrides and add/remove
+  operations. Modern FBX IDs use the verified Unity xxHash64 rule; binary FBX
+  OO connections recover original Morph order/defaults. A streaming GLB writer
+  preserves skinning, sparse Morphs and source overrides with PBR adapters.
+  The first avatar assembler supports one direct FBX skeleton, complete
+  Humanoid metadata and exposed hierarchy. Other import settings fail clearly.
+- P2: Humanoid mapping, Morph defaults and optional sampled Humanoid worker clips
+  are tested with controlled fixtures. Text source AnimationClip BlendShape
+  curves now support Hermite/step tangents and 30 Hz sampling. Transform,
+  visibility, Muscle, weighted/compressed and binary curves remain unsupported
+  and are diagnosed. VoidLily's acceptance package contains no source clips.
+  Arms-down calibration uses actual skin bind matrices; live movement, shaders
+  and physics are recorded separately in the runtime audit.
+- P3: bounded approximate secondary motion is implemented for weighted,
+  name-recognized hair and skirt bones using Bullet gravity and limited joints.
+  The v12 VoidLily package selects 109 hair and 1 skirt bone, with linked rear
+  hair chains and coarse torso collision proxies. This does not
+  translate Unity PhysBone interaction/cloth semantics. Controllers, expression
+  behavior, arbitrary C# and other source components remain unconverted.
 - P4: the explicit `unityPackageAvatar` CLI generates a normal preview avatar
   ZIP with a RigWorks extension and profile. The VoidLily ZIP passed formal
   Workbench export/import with unchanged model hash and visual configuration.
   Source Morph defaults remain intact. Automatic GUI-to-Editor handoff,
-  authoring overrides and end-to-end client installation remain pending.
-- P5: not performed. Offline scene loading does not establish gameplay support.
+  authoring overrides and end-to-end client installation remain pending for the
+  Editor path. The source-conversion UI now opens its validated cached ZIP in
+  the normal Workbench import flow. Cache identity includes model/material/meta
+  contents, selection, converter version, height and import mode. Closing the
+  page cancels conversion and defers archive cleanup until the reader releases it.
+- P5: NeoForge 1.21.1 with Iris 1.8.12, Sodium 0.6.13 and
+  Complementary Unbound r5.3 exercised source handoff, texture-ready,
+  mode-cycle, GPU/CPU position parity and automated movement checks. The v5
+  and v6 numerical passes were rejected by actual hair deformation screenshots.
+  v12 completed movement/debug checks, and its Iris shader toggle retained
+  visible textured geometry. Forge 1.20.1 with Oculus remains unverified live.
+  See the audit for the measured scope and remaining gates.
 
 Start P1/P2 with VoidLily and a small controlled Generic/Humanoid fixture.
 Add fixtures with a nested Prefab, accessory skeleton, nonzero Morph default,
 missing dependency and PhysBone chain before claiming general VRChat support.
+
+### Source Conversion Follow-ups
+
+- Repeat live acceptance on Forge/Oculus and with shaders disabled; exercise
+  first person, equipment, reload, reimport and recovery. The accepted run used
+  the reconstructed source fixture documented in the runtime audit.
+- Resolve additional importer generations/settings, embedded FBX materials,
+  added renderer/mesh references, multiple model skeletons and optimized nodes.
+- Extend source Morph clips and add Transform/visibility clips; handle Humanoid Muscle
+  animations with a separate solver or optional Editor bake, never Euler aliases.
+- Add Descriptor blink/viseme/eye-look, supported controller/parameter/menu
+  data and PhysBone adapters as ordinary RigWorks behavior/physics definitions.
+- Improve exact shader/texture importer adapters, UV1, per-map UV transforms,
+  normal encoding/strength and unsupported image formats.
+- Keep native work driven by measured expensive tasks. GPU deformation and
+  tangent generation address the observed Iris CPU hot path; no new C++ module
+  was justified, and the heavy FBX parser already uses native Assimp.
 
 ## Evidence From The Open VoidLily Project
 
@@ -233,5 +268,5 @@ The original shader preview was inspected live with zero errors and 17 existing
 warnings at that time. Worker development subsequently encountered and fixed
 C# compile errors; source lilToon import errors also appeared during dependency
 refresh. The final geometry export ran with compilation healthy. See the dated
-validation record for exact scope, counts and remaining gaps. No Minecraft
-client has been launched for this Unity conversion work.
+validation record for exact scope, counts and remaining gaps. Subsequent
+Minecraft checks are recorded in the [runtime audit](UNITY_SOURCE_RUNTIME_AUDIT_2026-12-02.md).

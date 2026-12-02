@@ -260,7 +260,7 @@ public final class RemotePlayerCharacters {
             var model = rotation(yaw, view.profile(), config);
             float lift = binding != null && binding.visualOptions.groundPlacement() && player.onGround()
                     && !player.isSwimming() && !player.isSleeping()
-                    ? CharacterGrounding.verticalLift(view.snapshot().getBounds(), model, offset.y) : 0;
+                    ? CharacterGrounding.verticalLift(view.snapshot(), view.profile(), model, offset.y) : 0;
             var display = new Matrix4f().translation((float) offset.x, (float) offset.y + lift, (float) offset.z).mul(model);
             cn.minerealms.rigworks.util.PoseTransforms.multiply(poses, display);
             int overlay = net.minecraft.client.renderer.entity.LivingEntityRenderer.getOverlayCoords(player, 0);

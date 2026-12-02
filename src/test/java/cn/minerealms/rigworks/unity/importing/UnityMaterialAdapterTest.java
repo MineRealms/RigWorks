@@ -45,6 +45,7 @@ class UnityMaterialAdapterTest {
         assertTrue(albedo.srgb()); assertEquals(2, albedo.scaleX()); assertEquals(-.5f, albedo.offsetY());
         var roughness = material.textures().get("roughness");
         assertEquals(3, roughness.channel()); assertTrue(roughness.invert()); assertFalse(roughness.srgb());
+        assertEquals(.8f, roughness.gain()); assertEquals(.2f, roughness.bias(), 1e-6f);
         assertEquals(0, material.textures().get("metallic").channel()); assertTrue(material.warnings().isEmpty());
     }
 
@@ -61,6 +62,37 @@ class UnityMaterialAdapterTest {
         assertEquals(2, material.warnings().size());
         assertTrue(material.warnings().get(0).startsWith("UNSUPPORTED_SHADER"));
         assertTrue(material.warnings().get(1).startsWith("MISSING_TEXTURE"));
+    }
+
+    @Test void missingShaderStillConvertsSavedBaseMapColorAndSmoothness() throws Exception {
+        var graph = graph("Assets/Missing/Custom.shader", """
+                  m_TexEnvs:
+                  - _BaseMap:
+                      m_Texture: {fileID: 2800000, guid: %s, type: 3}
+                  m_Floats:
+                  - _Smoothness: 0.9
+                  m_Colors:
+                  - _BaseColor: {r: 0.2, g: 0.4, b: 0.6, a: 1}
+                """.formatted(TEX));
+        var material = UnityMaterialAdapter.read(graph, graph.entries().get(MAT), 2100000);
+        assertEquals(UnityMaterialAdapter.Family.UNKNOWN, material.family());
+        assertEquals(new UnityMaterialAdapter.Color(.2f,.4f,.6f,1), material.baseColor());
+        assertEquals(.1f, material.roughness(), 1e-6);
+        assertEquals(TEX, material.textures().get("albedo").guid());
+        assertTrue(material.warnings().get(0).startsWith("UNSUPPORTED_SHADER"));
+    }
+
+    @Test void toonShaderSavedModeAndCutoutShaderIdentityKeepCoverage() throws Exception {
+        for (String shader : java.util.List.of("Assets/Poiyomi/Toon.shader", "Assets/lilToon/lilToonCutout.shader")) {
+            var graph = graph(shader, """
+                      m_Floats:
+                      - _Mode: 1
+                      - _Cutoff: 0.3
+                    """);
+            var material = UnityMaterialAdapter.read(graph, graph.entries().get(MAT), 2100000);
+            assertEquals(UnityMaterialAdapter.Alpha.MASK, material.alpha());
+            assertEquals(.3f, material.cutoff());
+        }
     }
 
     @Test void duplicatePropertiesFailBeforeTheyCanChangeTheImportedAppearance() throws Exception {

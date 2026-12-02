@@ -6,6 +6,7 @@ import cn.minerealms.assimploader.client.ui.LookDevNavigation;
 import cn.minerealms.assimploader.client.ui.NativeFileDialogs;
 import cn.minerealms.rigworks.RigWorksConfig;
 import cn.minerealms.rigworks.character.importing.AvatarImportControl;
+import cn.minerealms.rigworks.debug.RigWorksDiagnostics;
 import cn.minerealms.rigworks.unity.graph.UnityAssetGraph;
 import cn.minerealms.rigworks.unity.importing.UnityImportService;
 import cn.minerealms.rigworks.unity.importing.UnityImportOptions;
@@ -25,7 +26,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Import inspection is separate from profile publication: a parsed archive is not a playable avatar. */
+/** Source inspection and conversion complete before normal Workbench avatar publication. */
 public final class UnityImportScreen extends Screen {
     private enum View { AVATARS, DIAGNOSTICS, ASSETS }
     private static final ExecutorService IO = Executors.newSingleThreadExecutor(task -> {
@@ -37,9 +38,9 @@ public final class UnityImportScreen extends Screen {
     private AvatarImportControl control = new AvatarImportControl();
     private AvatarImportControl reportControl;
     private View view = View.AVATARS;
-    private boolean busy, saving, removed;
+    private boolean busy, saving, removed, converting, modelOnly;
     private int left, panelWidth, listY, footerY, first, selected = -1;
-    private Button choose, save, cancel, previous, next;
+    private Button choose, save, convert, cancel, previous, next;
     private String notice = "No package selected";
     private Path report;
 
@@ -51,13 +52,15 @@ public final class UnityImportScreen extends Screen {
         left = (width - panelWidth) / 2;
         boolean compact = height < 360;
         int top = compact ? 40 : 62;
-        listY = top + 76;
+        listY = top + 106;
         footerY = height - (compact ? 28 : 42);
         LookDevNavigation.install(this, this::addRenderableWidget, RigWorksClientSetup.UNITY_IMPORT);
-        int commandWidth = Math.min(150, (panelWidth - 40) / 2);
+        int commandWidth = Math.min(150, (panelWidth - 46) / 3);
         choose = addRenderableWidget(FlatUi.button(left, top, commandWidth, 26, Component.literal("Open package"), button -> choosePackage()));
         save = addRenderableWidget(FlatUi.button(left + commandWidth + 6, top, commandWidth, 26,
                 Component.literal("Save report"), button -> saveReport()));
+        convert = addRenderableWidget(FlatUi.button(left + 2 * (commandWidth + 6), top, commandWidth, 26,
+                Component.literal("Import avatar"), button -> convertAvatar()));
         cancel = addRenderableWidget(FlatUi.icon(left + panelWidth - 26, top, FlatUi.Icon.CLOSE,
                 Component.literal("Cancel inspection"), button -> control.cancel()));
         int tabWidth = (panelWidth - 4) / 3;
@@ -67,13 +70,17 @@ public final class UnityImportScreen extends Screen {
             addRenderableWidget(FlatUi.choice(x, top + 42, tab == View.ASSETS ? left + panelWidth - x : tabWidth, 24,
                     Component.literal(label), () -> view == tab, button -> { view = tab; first = 0; updateRows(); }));
         }
+        var mode = addRenderableWidget(FlatUi.toggle(left, top + 72, Math.min(220, panelWidth), 24,
+                Component.literal("FBX content only"), () -> modelOnly,
+                button -> { if (!busy && !saving) modelOnly = !modelOnly; }));
+        mode.setTooltip(Tooltip.create(Component.literal("Exclude nested Prefabs and added objects/components; retain the direct Humanoid FBX and its property overrides")));
         rows.clear();
         int count = Math.max(0, Math.min(24, (footerY - listY - 30) / 26));
         for (int index = 0; index < count; index++) {
             int row = index;
             rows.add(addRenderableWidget(FlatUi.row(left, listY + 26 * index, panelWidth, 24, Component.empty(),
                     () -> view == View.AVATARS && first + row == selected, button -> {
-                        if (view == View.AVATARS) { selected = first + row; updateRows(); }
+                        if (view == View.AVATARS && !busy && !saving) { selected = first + row; updateRows(); updateButtons(); }
                     })));
         }
         previous = addRenderableWidget(FlatUi.icon(left, footerY, FlatUi.Icon.PREVIOUS,
@@ -106,10 +113,43 @@ public final class UnityImportScreen extends Screen {
                     } else {
                         inspection = result;
                         assets = result == null ? List.of() : List.copyOf(result.graph().entries().values());
-                        notice = result == null ? "No package selected" : "Inspection complete / conversion pending";
+                        selected = result != null && result.graph().candidates().size() == 1 ? 0 : -1;
+                        notice = result == null ? "No package selected" : "Select an avatar";
                     }
                     updateRows(); updateButtons();
                 }));
+    }
+
+    private void convertAvatar() {
+        if (inspection == null || busy || saving || selected < 0 || selected >= inspection.graph().candidates().size()) return;
+        var current = inspection;
+        var candidate = current.graph().candidates().get(selected);
+        AssimpLoader.LOGGER.info("Unity avatar conversion started: source={} candidate={} guid={} fbxOnly={}",
+                current.source(), candidate.assetPath(), candidate.guid(), modelOnly);
+        control = new AvatarImportControl(); busy = true; converting = true;
+        notice = "Converting avatar"; updateButtons();
+        var client = minecraft;
+        Path cache = client.gameDirectory.toPath().resolve("rigworks/cache/unity-avatars");
+        UnityImportService.convertAsync(current, candidate, cache, 1.85, modelOnly, control).whenComplete((result, error) -> client.execute(() -> {
+            busy = false; converting = false;
+            if (removed) { releaseInspection(); return; }
+            if (error != null) failed(control.isCancelled() ? "Conversion cancelled" : "Conversion failed", error);
+            else {
+                AssimpLoader.LOGGER.info("Unity avatar conversion completed: source={} candidate={} archive={} cacheHit={}",
+                        current.source(), candidate.assetPath(), result.archive(), result.reused());
+                RigWorksDiagnostics.debug("Unity avatar conversion handing off to Workbench: archive={}", result.archive());
+                try {
+                    LookDevNavigation.open(LookDevNavigation.EDIT);
+                    if (!(client.screen instanceof cn.minerealms.assimploader.workbench.client.ModelWorkbenchScreen editor))
+                        throw new IllegalStateException("Model Workbench did not open");
+                    editor.importPath(result.archive(), RigWorksWorkbenchExtension.KEY);
+                    notice = "Avatar sent to Workbench";
+                } catch (RuntimeException failure) {
+                    failed("Cannot open converted avatar " + result.archive(), failure);
+                }
+            }
+            updateButtons();
+        }));
     }
 
     private void saveReport() {
@@ -175,7 +215,7 @@ public final class UnityImportScreen extends Screen {
                 label = candidate.rootName() + " / " + candidate.assetPath();
                 tooltip = label + "\nGUID " + candidate.guid() + "\nfileID " + candidate.rootFileId()
                         + "\nDependencies: " + (candidate.dependenciesComplete() ? "resolved" : "incomplete")
-                        + (candidate.needsUnityWorker() ? "\nUnity worker required" : "") + "\n" + String.join("\n", candidate.reasons());
+                        + (candidate.needsUnityWorker() ? "\nSource semantics will be checked during conversion" : "") + "\n" + String.join("\n", candidate.reasons());
             } else if (view == View.ASSETS) {
                 var asset = assets.get(item);
                 label = asset.kind() + " / " + asset.entry().assetPath();
@@ -199,6 +239,7 @@ public final class UnityImportScreen extends Screen {
         if (choose == null) return;
         choose.active = !busy && !saving && !UnityImportService.busy();
         save.active = inspection != null && !busy && !saving;
+        convert.active = inspection != null && selected >= 0 && !busy && !saving && !UnityImportService.busy();
         cancel.active = busy && control.progress().stage() != AvatarImportControl.Stage.CANCELLING;
     }
 
@@ -207,7 +248,7 @@ public final class UnityImportScreen extends Screen {
     @Override public void removed() {
         removed = true; control.cancel();
         if (reportControl != null) reportControl.cancel();
-        releaseInspection();
+        if (!converting) releaseInspection();
     }
 
     @Override public void onClose() { minecraft.setScreen(null); }

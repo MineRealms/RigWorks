@@ -41,6 +41,7 @@
 ### Unity 资产工具（实验性）
 
 - **RigWorks > Unity import** 可检查 `.unitypackage` 的资源、Avatar 候选和依赖，导出诊断报告；支持流式读取、大小限制与取消。
+- 支持在游戏内一次性转换受支持的文本 Prefab 与单 FBX 人形骨架，保留蒙皮、默认表情和材质覆盖，生成 1.85 格的普通角色 ZIP 并缓存。可明确选择仅提取 FBX 内容；不需要启动 Unity。
 - 提供可选 Unity Editor Worker，将已导入工程中的角色导出为 GLB、骨骼/Humanoid 映射、材质/Morph 和可选 30/60 Hz 动作片段；可等比例归一化到 1.85 格并对齐脚底。
 - 已归一化且具有完整 Humanoid 映射的 Worker 输出可生成普通 `.rig.zip` 预览角色包，包含手臂下垂与头部朝向标定，可选择内置 `DEFAULT` 动作。
 - 当前不等同于完整 VRChat 角色导入：装备接触、实机动作、控制器、表情行为和 PhysBone 转换仍需处理。详见 [Unity 导入指南](docs/guides/UNITY_IMPORT.md)。
