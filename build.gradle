@@ -547,7 +547,10 @@ def unityImportLibrariesJar = tasks.register('unityImportLibrariesJar', com.gith
     mergeServiceFiles()
     append 'META-INF/LICENSE.txt'
     append 'META-INF/NOTICE.txt'
-    manifest { attributes 'FMLModType': 'LIBRARY', 'Automatic-Module-Name': 'cn.minerealms.rigworks.importlibs', 'Multi-Release': 'true' }
+    // Forge's SecureJarHandler requires META-INF/versions for multi-release jars.
+    // The shaded import libraries currently contain only base entries.
+    addMultiReleaseAttribute.set(false)
+    manifest { attributes 'FMLModType': 'LIBRARY', 'Automatic-Module-Name': 'cn.minerealms.rigworks.importlibs' }
 }
 dependencies {
     compileOnly files(unityImportLibrariesJar)
